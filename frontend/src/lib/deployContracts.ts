@@ -1,15 +1,12 @@
-import { Contract } from "@aztec-labs/aztec.js/contracts";
+import { Contract, getContractInstanceFromInstantiationParams } from "@aztec-labs/aztec.js/contracts";
 import { AztecAddress } from "@aztec-labs/aztec.js/addresses";
-import type { ContractArtifact } from "@aztec-labs/stdlib/abi";
+import { loadContractArtifact, type ContractArtifact } from "@aztec-labs/stdlib/abi";
 import { Fr } from "@aztec-labs/foundation/curves/bn254";
-import { deriveKeys } from "@aztec-labs/stdlib/keys";
 import { getConfiguredChainInfo, getConfiguredNodeInfo, type ConnectedAztecWallet } from "@/lib/aztecWallet";
 
 export interface DeploymentResult {
   address: string;
   transactionHash: string;
-  /** Auction key secret. Shown once to the deployer and never stored. Every claimant needs it registered in their wallet. */
-  auctionSecret?: string;
 }
 
 export interface DeploymentReadiness {
@@ -100,8 +97,12 @@ export async function deploySealedAuction(
     throw new Error("Pause threshold must be from one to three.");
   }
 
-  const auctionSecret = await Fr.random();
-  const { publicKeys } = await deriveKeys(auctionSecret);
+  const escrowResponse = await fetch("/artifacts/escrow_contract-Escrow.json");
+  if (!escrowResponse.ok) {
+    throw new Error("Compiled escrow artifact is unavailable. Run aztec compile --workspace and restart the frontend.");
+  }
+  const escrowArtifact = loadContractArtifact(await escrowResponse.json());
+  const escrowInstance = await getContractInstanceFromInstantiationParams(escrowArtifact, { salt: new Fr(0) });
   const { contract, receipt } = await Contract.deploy(
     connection.wallet,
     artifact,
@@ -113,9 +114,8 @@ export async function deploySealedAuction(
       DEPLOY_SETTLEMENT_FEE_BPS,
       DEPLOY_LATE_REVEAL_PENALTY_BPS,
       DEPLOY_SLASH_SELLER_SHARE_BPS,
+      escrowInstance.currentContractClassId,
     ],
-    undefined,
-    { publicKeys },
   ).send({ from: account });
   if (!receipt.hasExecutionSucceeded()) {
     throw new Error(receipt.error ?? "SealedAuction deployment failed.");
@@ -123,6 +123,5 @@ export async function deploySealedAuction(
   return {
     address: contract.address.toString(),
     transactionHash: receipt.txHash.toString(),
-    auctionSecret: auctionSecret.toString(),
   };
 }

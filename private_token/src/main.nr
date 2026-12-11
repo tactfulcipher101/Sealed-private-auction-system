@@ -38,6 +38,20 @@ pub contract PrivateToken {
         self.storage.balances.at(to).add(amount).deliver(MessageDelivery::onchain_constrained());
     }
 
+    /// Standard private-to-private transfer. The escrow standard's withdraw
+    /// calls this with the escrow itself as `from`.
+    #[authorize_once("from", "_nonce")]
+    #[external("private")]
+    fn transfer_private_to_private(
+        from: AztecAddress,
+        to: AztecAddress,
+        amount: u128,
+        _nonce: Field,
+    ) {
+        self.storage.balances.at(from).sub(amount).deliver(MessageDelivery::onchain_unconstrained());
+        self.storage.balances.at(to).add(amount).deliver(MessageDelivery::onchain_constrained());
+    }
+
     /// Private transfer initiated by the balance owner, used for seller payout,
     /// treasury fee, and losing-bid refunds.
     #[external("private")]

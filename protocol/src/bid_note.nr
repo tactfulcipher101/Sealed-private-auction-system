@@ -12,7 +12,6 @@ pub fn bid_commitment_hash(amount: u128, salt: Field, bidder: AztecAddress) -> F
 #[derive(Eq, Packable)]
 #[note]
 pub struct BidCommitmentNote {
-    pub listing_id: Field,
     pub commitment_hash: Field,
     pub salt: Field,
     pub locked_bid: u128,
@@ -26,18 +25,19 @@ pub struct BidCommitmentNote {
     /// Stake portion has been resolved. Always true immediately for
     /// mobile-goods listings, where no stake is ever locked.
     pub stake_resolved: bool,
+    // Per-bid escrow that holds the locked bid and stake.
+    pub escrow: AztecAddress,
 }
 
 impl BidCommitmentNote {
     pub fn new(
-        listing_id: Field,
         commitment_hash: Field,
         salt: Field,
         locked_bid: u128,
         locked_stake: u128,
+        escrow: AztecAddress,
     ) -> Self {
         Self {
-            listing_id,
             commitment_hash,
             salt,
             locked_bid,
@@ -45,12 +45,12 @@ impl BidCommitmentNote {
             revealed: false,
             bid_settled: false,
             stake_resolved: locked_stake == 0,
+            escrow,
         }
     }
 
     pub fn after_reveal(self) -> Self {
         Self {
-            listing_id: self.listing_id,
             commitment_hash: self.commitment_hash,
             salt: self.salt,
             locked_bid: self.locked_bid,
@@ -58,12 +58,12 @@ impl BidCommitmentNote {
             revealed: true,
             bid_settled: self.bid_settled,
             stake_resolved: self.stake_resolved,
+            escrow: self.escrow,
         }
     }
 
     pub fn after_bid_settlement(self) -> Self {
         Self {
-            listing_id: self.listing_id,
             commitment_hash: self.commitment_hash,
             salt: self.salt,
             locked_bid: self.locked_bid,
@@ -71,12 +71,12 @@ impl BidCommitmentNote {
             revealed: self.revealed,
             bid_settled: true,
             stake_resolved: self.stake_resolved,
+            escrow: self.escrow,
         }
     }
 
     pub fn after_stake_settlement(self) -> Self {
         Self {
-            listing_id: self.listing_id,
             commitment_hash: self.commitment_hash,
             salt: self.salt,
             locked_bid: self.locked_bid,
@@ -84,12 +84,12 @@ impl BidCommitmentNote {
             revealed: self.revealed,
             bid_settled: self.bid_settled,
             stake_resolved: true,
+            escrow: self.escrow,
         }
     }
 
     pub fn after_full_settlement(self) -> Self {
         Self {
-            listing_id: self.listing_id,
             commitment_hash: self.commitment_hash,
             salt: self.salt,
             locked_bid: self.locked_bid,
@@ -97,6 +97,7 @@ impl BidCommitmentNote {
             revealed: self.revealed,
             bid_settled: true,
             stake_resolved: true,
+            escrow: self.escrow,
         }
     }
 }

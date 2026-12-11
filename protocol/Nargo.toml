@@ -7,3 +7,4 @@ compiler_version = ">=0.25.0"
 [dependencies]
 aztec = { git = "https://github.com/aztec-labs-eng/aztec-nr", tag = "v6.0.0", directory = "aztec" }
 private_token = { path = "../private_token" }
+escrow_contract = { git = "https://github.com/AztecProtocol/aztec-standards", tag = "v6.0.0", directory = "src/escrow_contract" }

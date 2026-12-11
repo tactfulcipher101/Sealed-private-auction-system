@@ -9,6 +9,7 @@ const artifacts = [
   "sealed_auction-SealedAuction.json",
   "private_token-PrivateToken.json",
   "sponsored_fpc_contract-SponsoredFPC.json",
+  "escrow_contract-Escrow.json",
 ];
 
 await mkdir(publicDirectory, { recursive: true });

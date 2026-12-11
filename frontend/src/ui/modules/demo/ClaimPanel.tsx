@@ -1,0 +1,86 @@
+"use client";
+
+import { useState } from "react";
+import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
+import {
+  claimLateRevealOnChain,
+  claimLosingBidOnChain,
+  claimStakeAfterClosingOnChain,
+  claimWinningBidOnChain,
+} from "@/lib/sealedAuction";
+
+type ClaimOutcome = "won" | "lost" | "unrevealed" | null;
+type ClaimKey = "winning" | "losing" | "late" | "stake";
+
+interface ClaimPanelProps {
+  connection: ConnectedAztecWallet;
+  listingId: string;
+  isRealEstate: boolean;
+  outcome: ClaimOutcome;
+}
+
+const CLAIM_LABELS: Record<ClaimKey, string> = {
+  winning: "Pay for my winning bid",
+  losing: "Claim my refund",
+  late: "Claim refund (late-reveal penalty applies)",
+  stake: "Claim my stake back",
+};
+
+function visibleClaimKeys(outcome: ClaimOutcome, isRealEstate: boolean): ClaimKey[] {
+  if (outcome === "won") return isRealEstate ? ["winning", "stake"] : ["winning"];
+  if (outcome === "lost") return ["losing"];
+  if (outcome === "unrevealed") return ["late"];
+  return isRealEstate ? ["winning", "losing", "late", "stake"] : ["winning", "losing", "late"];
+}
+
+export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: ClaimPanelProps) {
+  const [busyKey, setBusyKey] = useState<ClaimKey | null>(null);
+  const [errorText, setErrorText] = useState<string | null>(null);
+  const [txHashes, setTxHashes] = useState<Partial<Record<ClaimKey, string>>>({});
+
+  async function handleClaim(claimKey: ClaimKey) {
+    setErrorText(null);
+    setBusyKey(claimKey);
+    try {
+      const txHash =
+        claimKey === "winning"
+          ? await claimWinningBidOnChain(connection, listingId)
+          : claimKey === "losing"
+            ? await claimLosingBidOnChain(connection, listingId)
+            : claimKey === "late"
+              ? await claimLateRevealOnChain(connection, listingId)
+              : await claimStakeAfterClosingOnChain(connection, listingId);
+      setTxHashes((previous) => ({ ...previous, [claimKey]: txHash }));
+    } catch (error) {
+      setErrorText(error instanceof Error ? error.message : "Claim failed.");
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <div className="space-y-2 rounded-lg border border-slate-800 bg-slate-950/60 p-3">
+      <p className="text-xs font-medium text-slate-200">Claim from the bidder wallet</p>
+      <p className="text-[11px] leading-5 text-slate-400">
+        Claims are sent from the wallet that committed the bid, using the private escrow that wallet holds.
+        {outcome === "won" && " As the winner you pay the seller (minus the fee) by submitting this claim; until you do, the seller is not paid."}
+        {outcome === null && " This browser has no record of your bid, so every claim is listed. Only the one matching your bid can succeed."}
+        {isRealEstate && " The stake claim works only after the seller confirms closing."}
+      </p>
+      {visibleClaimKeys(outcome, isRealEstate).map((claimKey) => (
+        <div key={claimKey} className="space-y-1">
+          <button
+            type="button"
+            onClick={() => void handleClaim(claimKey)}
+            disabled={busyKey !== null || txHashes[claimKey] !== undefined}
+            className="w-full rounded-lg bg-slate-100 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
+          >
+            {busyKey === claimKey ? "Waiting for wallet and proof..." : txHashes[claimKey] ? "Claim sent" : CLAIM_LABELS[claimKey]}
+          </button>
+          {txHashes[claimKey] && <p className="break-all font-mono text-[10px] text-emerald-200/80">Claim tx {txHashes[claimKey]}</p>}
+        </div>
+      ))}
+      {errorText && <p className="break-words text-[11px] text-rose-300">{errorText}</p>}
+    </div>
+  );
+}

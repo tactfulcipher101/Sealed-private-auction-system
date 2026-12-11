@@ -6,3 +6,4 @@ type = "lib"
 aztec = { git = "https://github.com/aztec-labs-eng/aztec-nr", tag = "v6.0.0", directory = "aztec" }
 sealed_auction = { path = "../protocol" }
 private_token = { path = "../private_token" }
+escrow_contract = { git = "https://github.com/AztecProtocol/aztec-standards", tag = "v6.0.0", directory = "src/escrow_contract" }

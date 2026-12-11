@@ -92,7 +92,7 @@ export function SettlementReveal({ listing, bids, isSeller, onRestart }: Settlem
                 (listing.category === "real-estate" ? "legal closing." : "handoff and inspection.")
               : "Your " +
                 formatCurrency(userBid.amount, userBid.currency) +
-                " bid is eligible for refund. The refund is paid when a losing-bid claim is submitted from the CLI; this page cannot submit it."}
+                " bid is eligible for refund. The refund is paid when a losing-bid claim is submitted from the listing page with the bidder wallet."}
           </p>
         </motion.div>
       )}

@@ -28,6 +28,16 @@ pub contract SealedAuction {
         state_vars::{Map, Owned, PrivateMutable, PublicImmutable, PublicMutable},
     };
     use private_token::PrivateToken;
+    use escrow_contract::library::logic::{_get_escrow, _share_escrow, _withdraw};
+
+    // Data privately emitted to the bidder so their wallet can find and use the
+    // escrow. Declared here because the library cannot declare events.
+    #[event]
+    #[allow(dead_code)]
+    struct EscrowDetailsLogContent {
+        escrow: AztecAddress,
+        secret_key: Field,
+    }
 
     global STATUS_OPEN: u8 = 1;
     global STATUS_REVEAL_WINDOW: u8 = 2;
@@ -128,6 +138,8 @@ pub contract SealedAuction {
         pause_clock_at_listing: Map<Field, PublicMutable<u64, Context>, Context>,
         pause_clock_at_finalize: Map<Field, PublicMutable<u64, Context>, Context>,
         bid_notes: Map<Field, Owned<PrivateMutable<BidCommitmentNote, Context>, Context>, Context>,
+        // Contract class id of the escrow standard, fixed at deployment.
+        escrow_class_id: PublicImmutable<Field, Context>,
     }
 
     #[initializer]
@@ -140,8 +152,11 @@ pub contract SealedAuction {
         settlement_fee_bps: u128,
         late_reveal_penalty_bps: u128,
         slash_seller_share_bps: u128,
+        escrow_class_id: Field,
     ) {
         assert(!treasury.is_zero(), "treasury cannot be zero");
+        assert(escrow_class_id != 0, "escrow class id cannot be zero");
+        self.storage.escrow_class_id.initialize(escrow_class_id);
 
         assert(!asset_verifier.is_zero(), "asset verifier cannot be zero");
         self.storage.asset_verifier.write(asset_verifier);
@@ -305,7 +320,13 @@ pub contract SealedAuction {
     /// The public phase records only the commitment hash, never the bid amount
     /// or bidder address.
     #[external("private")]
-    fn commit_bid(listing_id: Field, amount: u128, salt: Field, token_authwit_nonce: Field) {
+    fn commit_bid(
+        listing_id: Field,
+        amount: u128,
+        salt: Field,
+        token_authwit_nonce: Field,
+        escrow_secret: Field,
+    ) {
         let bidder = self.context.maybe_msg_sender().expect(
             f"commit_bid must be called through an account contract",
         );
@@ -324,16 +345,18 @@ pub contract SealedAuction {
 
         let commitment_hash = crate::bid_note::bid_commitment_hash(amount, salt, bidder);
         let enrollment_key = crate::bid_note::note_key(bidder, listing_id);
-        let note = BidCommitmentNote::new(listing_id, commitment_hash, salt, amount, stake);
+        let escrow = _get_escrow(self.context, self.storage.escrow_class_id.read(), escrow_secret);
+        let note = BidCommitmentNote::new(commitment_hash, salt, amount, stake, escrow);
         self.storage.bid_notes.at(enrollment_key).at(bidder).initialize(note).deliver(
             MessageDelivery::onchain_unconstrained(),
         );
         self.call(PrivateToken::at(listing.token).transfer_in_private(
             bidder,
-            self.context.this_address(),
+            escrow,
             total_locked,
             token_authwit_nonce,
         ));
+        _share_escrow(self.context, bidder, escrow, escrow_secret);
         self.enqueue_self._record_commitment(listing_id, commitment_hash);
     }
 
@@ -369,23 +392,6 @@ pub contract SealedAuction {
             MessageDelivery::onchain_unconstrained(),
         );
         self.enqueue_self._record_reveal(listing_id, note.commitment_hash, note.locked_bid);
-    }
-
-    /// Anyone may reveal a bid on the bidder's behalf, provided they know the
-    /// preimage (amount, salt, bidder). The bidder's note is not touched, since
-    /// consuming it would need the owner's nullifier key. A wrong preimage
-    /// hashes to a commitment that is not in the listing, so the enqueued
-    /// _record_reveal reverts. Only (hash, amount) becomes public, exactly as
-    /// in reveal_bid. Payouts stay bound to the bidder because the bidder
-    /// address is inside the hash and claims are made by the note owner.
-    #[external("private")]
-    fn reveal_bid_for(listing_id: Field, amount: u128, salt: Field, bidder: AztecAddress) {
-        let listing = self.storage.listings.at(listing_id).read();
-        let now = self.context.get_anchor_block_header().timestamp();
-        assert(now >= listing.close_timestamp, "auction has not closed");
-
-        let commitment_hash = crate::bid_note::bid_commitment_hash(amount, salt, bidder);
-        self.enqueue_self._record_reveal(listing_id, commitment_hash, amount);
     }
 
     /// Anyone finalizes after the deadline, or earlier after every indexed bid
@@ -552,12 +558,17 @@ pub contract SealedAuction {
         let slot = self.storage.bid_notes.at(note_key).at(bidder);
         let note = slot.get_note().get_note();
         // Reveal status is enforced publicly by mark_claim (revealed & !claimed).
-        // The note can still say unrevealed if a relayer used reveal_bid_for.
         assert(!note.bid_settled, "bid already claimed");
         self.enqueue_self._mark_winner_claim(listing_id, note.commitment_hash);
         let fee = note.locked_bid * self.storage.parameters.read().settlement_fee_bps / BPS_DENOMINATOR;
-        self.call(PrivateToken::at(listing.token).transfer(listing.seller, note.locked_bid - fee));
-        self.call(PrivateToken::at(listing.token).transfer(self.storage.parameters.read().treasury, fee));
+        _withdraw(self.context, note.escrow, listing.seller, listing.token, note.locked_bid - fee);
+        _withdraw(
+            self.context,
+            note.escrow,
+            self.storage.parameters.read().treasury,
+            listing.token,
+            fee,
+        );
         // The stake (if any) stays locked here; real-estate winners claim it
         // separately via claim_stake_after_closing, once the seller confirms
         // legal closing. Mobile-goods bids have no stake, so stake_resolved
@@ -581,8 +592,12 @@ pub contract SealedAuction {
         self.enqueue_self._mark_loser_claim(listing_id, note.commitment_hash);
         // Losers recover the full locked amount, bid and stake together --
         // there is no penalty for losing, only for withholding a reveal.
-        self.call(
-            PrivateToken::at(listing.token).transfer(bidder, note.locked_bid + note.locked_stake),
+        _withdraw(
+            self.context,
+            note.escrow,
+            bidder,
+            listing.token,
+            note.locked_bid + note.locked_stake,
         );
         slot.replace(|current| current.after_full_settlement()).deliver(
             MessageDelivery::onchain_unconstrained(),
@@ -619,8 +634,14 @@ pub contract SealedAuction {
         let total_locked = note.locked_bid + note.locked_stake;
         let penalty = total_locked * self.storage.parameters.read().late_reveal_penalty_bps / BPS_DENOMINATOR;
         let refund = total_locked - penalty;
-        self.call(PrivateToken::at(listing.token).transfer(bidder, refund));
-        self.call(PrivateToken::at(listing.token).transfer(self.storage.parameters.read().treasury, penalty));
+        _withdraw(self.context, note.escrow, bidder, listing.token, refund);
+        _withdraw(
+            self.context,
+            note.escrow,
+            self.storage.parameters.read().treasury,
+            listing.token,
+            penalty,
+        );
         slot.replace(|current| current.after_full_settlement()).deliver(
             MessageDelivery::onchain_unconstrained(),
         );
@@ -663,47 +684,12 @@ pub contract SealedAuction {
         assert(!note.stake_resolved, "stake already resolved");
         assert(note.locked_stake > 0, "no stake locked for this bid");
         // Public gate: winner record paid out, closing confirmed, stake not yet
-        // claimed or slashed. Independent of the note's bid_settled flag, which
-        // stays false when the bid was paid through settle_winning_bid.
+        // claimed.
         self.enqueue_self._mark_stake_release(listing_id, note.commitment_hash);
-        self.call(PrivateToken::at(listing.token).transfer(bidder, note.locked_stake));
+        _withdraw(self.context, note.escrow, bidder, listing.token, note.locked_stake);
         slot.replace(|current| current.after_stake_settlement()).deliver(
             MessageDelivery::onchain_unconstrained(),
         );
-    }
-
-    /// Anyone may pay out the winning bid. The caller supplies winning_amount,
-    /// so the public gate re-verifies it against the settled result and marks
-    /// the winner's record claimed through the same flag claim_winning_bid uses.
-    #[external("private")]
-    fn settle_winning_bid(listing_id: Field, winning_amount: u128) {
-        let listing = self.storage.listings.at(listing_id).read();
-        self.enqueue_self._mark_settle_winner(listing_id, winning_amount);
-        let fee = winning_amount * self.storage.parameters.read().settlement_fee_bps / BPS_DENOMINATOR;
-        self.call(PrivateToken::at(listing.token).transfer(listing.seller, winning_amount - fee));
-        self.call(PrivateToken::at(listing.token).transfer(self.storage.parameters.read().treasury, fee));
-    }
-
-    /// Anyone may slash a real-estate winner who missed the legal closing
-    /// deadline. The public gate re-verifies winning_amount, the deadline and
-    /// that closing was never confirmed.
-    #[external("private")]
-    fn slash_stake_for_default(listing_id: Field, winning_amount: u128) {
-        let listing = self.storage.listings.at(listing_id).read();
-        assert(listing.category == CATEGORY_REAL_ESTATE, "only real-estate stakes can be slashed");
-        let stake = winning_amount * (listing.stake_bps as u128) / BPS_DENOMINATOR;
-        assert(stake > 0, "no stake locked for this listing");
-        self.enqueue_self._mark_slash(listing_id, winning_amount);
-        let seller_share = stake * self.storage.parameters.read().slash_seller_share_bps / BPS_DENOMINATOR;
-        self.call(PrivateToken::at(listing.token).transfer(listing.seller, seller_share));
-        if self.storage.parameters.read().slash_seller_share_bps < BPS_DENOMINATOR {
-            self.call(
-                PrivateToken::at(listing.token).transfer(
-                    self.storage.parameters.read().treasury,
-                    stake - seller_share,
-                ),
-            );
-        }
     }
 
     #[only_self]
@@ -828,18 +814,6 @@ pub contract SealedAuction {
 
     #[only_self]
     #[external("public")]
-    fn _mark_settle_winner(listing_id: Field, winning_amount: u128) {
-        let settlement = self.storage.settlement.at(listing_id).read();
-        assert(settlement.has_winner, "listing has no winner");
-        assert(
-            winning_amount == settlement.winning_amount,
-            "amount differs from the settled winning bid",
-        );
-        self.internal.mark_claim(listing_id, settlement.winner_hash, true);
-    }
-
-    #[only_self]
-    #[external("public")]
     fn _mark_stake_release(listing_id: Field, commitment_hash: Field) {
         assert(
             self.storage.closing_confirmed.at(listing_id).read(),
@@ -861,49 +835,6 @@ pub contract SealedAuction {
         assert(found, "commitment not found");
         let bid_record = self.storage.commitments.at(listing_id).at(index).read();
         assert(bid_record.is_winner & bid_record.claimed, "only a paid-out winner can claim the stake");
-        self.storage.stake_claimed.at(listing_id).write(true);
-    }
-
-    #[only_self]
-    #[external("public")]
-    fn _mark_slash(listing_id: Field, winning_amount: u128) {
-        assert(!self.storage.paused.read(), "protocol is paused");
-        let listing = self.storage.listings.at(listing_id).read();
-        assert(listing.category == CATEGORY_REAL_ESTATE, "only real-estate stakes can be slashed");
-        assert(
-            self.storage.status.at(listing_id).read() == STATUS_SETTLED,
-            "settlement is not finalized",
-        );
-        let settlement = self.storage.settlement.at(listing_id).read();
-        assert(settlement.has_winner, "listing has no winner");
-        assert(
-            winning_amount == settlement.winning_amount,
-            "amount differs from the settled winning bid",
-        );
-        let count = self.storage.commitment_count.at(listing_id).read();
-        let mut index = 0;
-        let mut found = false;
-        for i in 0..MAX_BIDS_PER_LISTING {
-            if i < count {
-                let bid_record = self.storage.commitments.at(listing_id).at(i).read();
-                if bid_record.commitment_hash == settlement.winner_hash {
-                    index = i;
-                    found = true;
-                }
-            }
-        }
-        assert(found, "winner commitment not found");
-        let winner_record = self.storage.commitments.at(listing_id).at(index).read();
-        assert(winner_record.is_winner & winner_record.claimed, "winning bid has not been paid out");
-        assert(
-            self.context.timestamp()
-                > self.storage.legal_closing_deadline.at(listing_id).read()
-                    + (self.storage.paused_seconds_total.read()
-                        - self.storage.pause_clock_at_finalize.at(listing_id).read()),
-            "legal closing deadline has not passed",
-        );
-        assert(!self.storage.closing_confirmed.at(listing_id).read(), "closing was confirmed");
-        assert(!self.storage.stake_claimed.at(listing_id).read(), "stake already claimed");
         self.storage.stake_claimed.at(listing_id).write(true);
     }
 

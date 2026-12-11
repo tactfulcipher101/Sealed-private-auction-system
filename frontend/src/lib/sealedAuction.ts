@@ -1,4 +1,4 @@
-import { Contract } from "@aztec-labs/aztec.js/contracts";
+import { Contract, getContractInstanceFromInstantiationParams } from "@aztec-labs/aztec.js/contracts";
 import type { AppCapabilities } from "@aztec-labs/aztec.js/wallet";
 import { AztecAddress } from "@aztec-labs/aztec.js/addresses";
 import { createAztecNodeClient, waitForTx } from "@aztec-labs/aztec.js/node";
@@ -6,7 +6,8 @@ import { TxStatus } from "@aztec-labs/stdlib/tx";
 import { getStandardHandshakeRegistry } from "@aztec-labs/standard-contracts/handshake-registry/lazy";
 import { STANDARD_HANDSHAKE_REGISTRY_ADDRESS } from "@aztec-labs/standard-contracts/handshake-registry/constants";
 import { Fr } from "@aztec-labs/foundation/curves/bn254";
-import { getAllFunctionAbis, loadContractArtifact, type ContractArtifact, type FunctionCall } from "@aztec-labs/stdlib/abi";
+import { deriveKeys } from "@aztec-labs/aztec.js/keys";
+import { EventSelector, getAllFunctionAbis, loadContractArtifact, type ContractArtifact, type EventMetadataDefinition, type FunctionCall } from "@aztec-labs/stdlib/abi";
 import type { AuthWitness } from "@aztec-labs/stdlib/auth-witness";
 import { getConfiguredChainInfo, type ConnectedAztecWallet } from "@/lib/aztecWallet";
 import type { Listing } from "@/lib/demoData";
@@ -154,6 +155,8 @@ async function registerAuctionWithWallet(connection: ConnectedAztecWallet, artif
   walletsWithAuctionRegistered.add(connection.wallet);
 }
 
+const SCOPED_FUNCTION_NAMES = new Set(["commit_bid", "claim_winning_bid", "claim_losing_bid", "claim_late_reveal", "claim_stake_after_closing"]);
+
 export function buildCapabilityManifest(): AppCapabilities {
   const config = getNetworkConfig();
   const auctionAddress = configuredAddress(config.contractAddress, "Auction contract");
@@ -165,10 +168,10 @@ export function buildCapabilityManifest(): AppCapabilities {
     metadata: { name: "Sealed private auction", version: "0.1.0" },
     capabilities: [
       { type: "accounts", canGet: true, canCreateAuthWit: true },
-      { type: "contracts", contracts: [auctionAddress, ...tokenAddresses, STANDARD_HANDSHAKE_REGISTRY_ADDRESS, ...(config.sponsoredFpcAddress ? [configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC")] : [])], canRegister: true, canGetMetadata: true },
+      { type: "contracts", contracts: "*" as const, canRegister: true, canGetMetadata: true }, { type: "data", privateEvents: { contracts: [auctionAddress] } },
       {
         type: "simulation",
-        transactions: { scope: [{ contract: auctionAddress, function: "*" }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*" })), ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally" }] : [])] },
+        transactions: { scope: [{ contract: auctionAddress, function: "*", additionalScopes: "*" as const }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*" })), ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally" }] : [])] },
         utilities: { scope: [{ contract: auctionAddress, function: "*" }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*" }))] },
       },
       {
@@ -179,12 +182,13 @@ export function buildCapabilityManifest(): AppCapabilities {
             "commit_bid",
             "close_auction",
             "reveal_bid",
-            "reveal_bid_for",
+            "claim_late_reveal",
+            "claim_stake_after_closing",
             "finalize_settlement",
             "claim_winning_bid",
             "claim_losing_bid",
               "confirm_closing",
-          ].map((functionName) => ({ contract: auctionAddress, function: functionName })),
+          ].map((functionName) => ({ contract: auctionAddress, function: functionName, ...(SCOPED_FUNCTION_NAMES.has(functionName) ? { additionalScopes: "*" as const } : {}) })),
           ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "faucet" })),
           ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally" }] : []),
         ],
@@ -336,8 +340,8 @@ interface PrivateTokenPullMethods {
 }
 
 interface CommitBidMethods {
-  commit_bid: (listingId: Fr, amount: bigint, salt: Fr, tokenAuthwitNonce: Fr) => {
-    send: (options: { from: AztecAddress; authWitnesses: AuthWitness[]; fee?: { paymentMethod: SponsoredFeePaymentMethod } }) => Promise<{
+  commit_bid: (listingId: Fr, amount: bigint, salt: Fr, tokenAuthwitNonce: Fr, escrowSecret: Fr) => {
+    send: (options: { from: AztecAddress; authWitnesses: AuthWitness[]; additionalScopes?: AztecAddress[]; fee?: { paymentMethod: SponsoredFeePaymentMethod } }) => Promise<{
       receipt: { hasExecutionSucceeded: () => boolean; error?: string; txHash: { toString: () => string } };
     }>;
   };
@@ -348,6 +352,8 @@ export interface CommittedBid {
   amount: string;
   salt: string;
   tokenAuthwitNonce: string;
+  escrowAddress: string;
+  escrowSecret: string;
   transactionHash: string;
 }
 
@@ -414,7 +420,7 @@ export async function faucetTestTokens(connection: ConnectedAztecWallet, currenc
 
 export async function commitBidOnChain(
   connection: ConnectedAztecWallet,
-  input: { listingId: string; currency: SupportedCurrency; amount: bigint; stakeBps: number },
+  input: { listingId: string; currency: SupportedCurrency; amount: bigint; stakeBps: number; onSaltReady?: (preview: Omit<CommittedBid, "transactionHash">) => void },
 ): Promise<CommittedBid> {
   await assertSealedAuctionFunction("commit_bid");
   if (input.amount <= BigInt(0)) throw new Error("Bid amount must be positive.");
@@ -427,7 +433,10 @@ export async function commitBidOnChain(
   const totalLocked = input.amount + stake;
   const listingId = Fr.fromString(input.listingId);
   const salt = Fr.random();
+  const escrowSecret = Fr.random();
+  const escrow = await deriveEscrow(escrowSecret, auctionAddress);
   const tokenAuthwitNonce = Fr.random();
+  input.onSaltReady?.({ listingId: input.listingId, amount: input.amount.toString(), salt: salt.toString(), tokenAuthwitNonce: tokenAuthwitNonce.toString(), escrowAddress: escrow.address.toString(), escrowSecret: escrowSecret.toString() });
 
   const [auctionArtifact, tokenArtifact] = await Promise.all([getSealedAuctionArtifact(), getPrivateTokenArtifact()]);
   const token = Contract.at(tokenAddress, tokenArtifact, connection.wallet);
@@ -435,15 +444,16 @@ export async function commitBidOnChain(
   await registerAuctionWithWallet(connection, auctionArtifact, auctionAddress);
   await registerHandshakeRegistryWithWallet(connection);
   await registerTokenWithWallet(connection, tokenArtifact, tokenAddress);
+  await registerEscrowWithWallet(connection, escrow).catch(labelStep("register-escrow"));
 
   const pullCall = await (token.methods as unknown as PrivateTokenPullMethods)
-    .transfer_in_private(bidderAddress, auctionAddress, totalLocked, tokenAuthwitNonce)
+    .transfer_in_private(bidderAddress, escrow.address, totalLocked, tokenAuthwitNonce)
     .getFunctionCall();
-  const tokenAuthwit = await connection.wallet.createAuthWit(bidderAddress, { caller: auctionAddress, call: pullCall });
+  const tokenAuthwit = await connection.wallet.createAuthWit(bidderAddress, { caller: auctionAddress, call: pullCall }).catch(labelStep("authwit"));
 
   const { receipt } = await (auction.methods as unknown as CommitBidMethods)
-    .commit_bid(listingId, input.amount, salt, tokenAuthwitNonce)
-    .send({ from: bidderAddress, authWitnesses: [tokenAuthwit], fee: { paymentMethod: await getSponsorFeePayment(connection) } });
+    .commit_bid(listingId, input.amount, salt, tokenAuthwitNonce, escrowSecret)
+    .send({ from: bidderAddress, authWitnesses: [tokenAuthwit], ...(typeof window !== "undefined" && window.location.search.includes("noscopes=1") ? {} : { additionalScopes: [escrow.address] }), fee: { paymentMethod: await getSponsorFeePayment(connection) } }).catch(labelStep("send"));
   if (!(await confirmReceipt(receipt)).hasExecutionSucceeded()) {
     throw new Error(receipt.error ?? "The bid commitment transaction did not execute successfully.");
   }
@@ -452,8 +462,161 @@ export async function commitBidOnChain(
     amount: input.amount.toString(),
     salt: salt.toString(),
     tokenAuthwitNonce: tokenAuthwitNonce.toString(),
+    escrowAddress: escrow.address.toString(),
+    escrowSecret: escrowSecret.toString(),
     transactionHash: receipt.txHash.toString(),
   };
+}
+
+type EscrowHandle = {
+  secret: Fr;
+  address: AztecAddress;
+  instance: Awaited<ReturnType<typeof getContractInstanceFromInstantiationParams>>;
+  artifact: ContractArtifact;
+};
+
+let escrowArtifactPromise: Promise<ContractArtifact> | null = null;
+
+async function getEscrowArtifact(): Promise<ContractArtifact> {
+  if (!escrowArtifactPromise) {
+    escrowArtifactPromise = fetch("/artifacts/escrow_contract-Escrow.json")
+      .then(async (response) => {
+        if (!response.ok) {
+          throw new Error("Compiled escrow artifact is unavailable. Restart the frontend so artifacts are synced.");
+        }
+        return loadContractArtifact(await response.json());
+      })
+      .catch((error: unknown) => {
+        escrowArtifactPromise = null;
+        throw error;
+      });
+  }
+  return escrowArtifactPromise;
+}
+
+function labelStep(stepName: string) {
+  return (error: unknown): never => {
+    const detail = error instanceof Error ? error.message : JSON.stringify(error);
+    throw new Error("[" + stepName + "] " + detail);
+  };
+}
+
+async function deriveEscrow(escrowSecret: Fr, auctionAddress: AztecAddress): Promise<EscrowHandle> {
+  const artifact = await getEscrowArtifact();
+  const keys = await deriveKeys(escrowSecret);
+  const instance = await getContractInstanceFromInstantiationParams(artifact, {
+    salt: auctionAddress.toField(),
+    publicKeys: keys.publicKeys,
+  });
+  return { secret: escrowSecret, address: instance.address, instance, artifact };
+}
+
+const walletsWithEscrowsRegistered = new WeakMap<object, Set<string>>();
+
+async function registerEscrowWithWallet(connection: ConnectedAztecWallet, escrow: EscrowHandle): Promise<void> {
+  const registeredForWallet = walletsWithEscrowsRegistered.get(connection.wallet) ?? new Set<string>();
+  const escrowKey = escrow.address.toString();
+  if (registeredForWallet.has(escrowKey)) return;
+  await connection.wallet.registerContract(escrow.instance, escrow.artifact, escrow.secret);
+  registeredForWallet.add(escrowKey);
+  walletsWithEscrowsRegistered.set(connection.wallet, registeredForWallet);
+}
+
+async function buildEscrowEventMetadata(artifact: AuctionArtifact): Promise<EventMetadataDefinition> {
+  const events = (artifact as unknown as { outputs?: { structs?: { events?: Array<{ path?: string }> } } }).outputs?.structs?.events ?? [];
+  const eventEntry = events.find((candidate) => candidate.path === "SealedAuction::EscrowDetailsLogContent");
+  if (!eventEntry) throw new Error("The auction artifact has no EscrowDetailsLogContent event.");
+  return {
+    eventSelector: await EventSelector.fromSignature("EscrowDetailsLogContent((Field),Field)"),
+    abiType: eventEntry as unknown as EventMetadataDefinition["abiType"],
+    fieldNames: ["escrow", "secret_key"],
+  };
+}
+
+function fieldFromDecoded(value: unknown): Fr {
+  if (typeof value === "bigint") return new Fr(value);
+  return Fr.fromString(String(value));
+}
+
+export async function recoverBidderEscrows(connection: ConnectedAztecWallet): Promise<EscrowHandle[]> {
+  const config = getNetworkConfig();
+  const auctionAddress = configuredAddress(config.contractAddress, "Auction contract");
+  const bidderAddress = configuredAddress(connection.address, "Connected account");
+  const artifact = await getSealedAuctionArtifact();
+  await registerAuctionWithWallet(connection, artifact, auctionAddress);
+  const metadata = await buildEscrowEventMetadata(artifact);
+  const events = await connection.wallet.getPrivateEvents<{ escrow: unknown; secret_key: unknown }>(metadata, {
+    contractAddress: auctionAddress,
+    scopes: [bidderAddress],
+  });
+  const handlesByAddress = new Map<string, EscrowHandle>();
+  for (const entry of events) {
+    const handle = await deriveEscrow(fieldFromDecoded(entry.event.secret_key), auctionAddress);
+    const decodedEscrowText = String(entry.event.escrow);
+    if (decodedEscrowText.startsWith("0x") && decodedEscrowText.toLowerCase() !== handle.address.toString().toLowerCase()) {
+      throw new Error("The escrow address derived in this browser does not match the contract's. Do not send more bids.");
+    }
+    await registerEscrowWithWallet(connection, handle);
+    handlesByAddress.set(handle.address.toString(), handle);
+  }
+  return [...handlesByAddress.values()];
+}
+
+type ClaimFunctionName = "claim_winning_bid" | "claim_losing_bid" | "claim_late_reveal" | "claim_stake_after_closing";
+
+type ClaimMethods = Record<
+  ClaimFunctionName,
+  (listingId: Fr) => {
+    send: (options: { from: AztecAddress; additionalScopes?: AztecAddress[]; fee?: { paymentMethod: SponsoredFeePaymentMethod } }) => Promise<{ receipt: ReceiptLike }>;
+  }
+>;
+
+async function sendClaim(connection: ConnectedAztecWallet, functionName: ClaimFunctionName, rawListingId: string): Promise<string> {
+  const listingIdHex = /^0x[0-9a-fA-F]{1,64}$/.test(rawListingId) ? "0x" + rawListingId.slice(2).padStart(64, "0") : rawListingId;
+  if (!/^0x[0-9a-fA-F]{64}$/.test(listingIdHex)) {
+    throw new Error("Listing id must be 0x followed by 64 hex characters.");
+  }
+  await assertSealedAuctionFunction(functionName);
+  const config = getNetworkConfig();
+  const auctionAddress = configuredAddress(config.contractAddress, "Auction contract");
+  const bidderAddress = configuredAddress(connection.address, "Connected account");
+  const [auctionArtifact, tokenArtifact] = await Promise.all([getSealedAuctionArtifact(), getPrivateTokenArtifact()]);
+  await registerAuctionWithWallet(connection, auctionArtifact, auctionAddress);
+  await registerHandshakeRegistryWithWallet(connection);
+  for (const tokenAddressText of Object.values(config.tokenAddresses)) {
+    if (tokenAddressText) await registerTokenWithWallet(connection, tokenArtifact, configuredAddress(tokenAddressText, "Token"));
+  }
+  const escrows = typeof window !== "undefined" && window.location.search.includes("noscopes=1") ? ([] as EscrowHandle[]) : await recoverBidderEscrows(connection);
+  if (escrows.length === 0 && !(typeof window !== "undefined" && window.location.search.includes("noscopes=1"))) {
+    throw new Error("No escrow was found for this wallet. Claims need the private escrow event from this wallet's own commit.");
+  }
+  const auction = Contract.at(auctionAddress, auctionArtifact, connection.wallet);
+  const methods = auction.methods as unknown as ClaimMethods;
+  const { receipt } = await methods[functionName](Fr.fromString(listingIdHex)).send({
+    from: bidderAddress,
+    ...(typeof window !== "undefined" && window.location.search.includes("noscopes=1") ? {} : { additionalScopes: escrows.map((escrow) => escrow.address) }),
+    fee: { paymentMethod: await getSponsorFeePayment(connection) },
+  });
+  if (!(await confirmReceipt(receipt)).hasExecutionSucceeded()) {
+    throw new Error(receipt.error ?? functionName + " did not execute successfully.");
+  }
+  return receipt.txHash.toString();
+}
+
+export function claimWinningBidOnChain(connection: ConnectedAztecWallet, listingId: string): Promise<string> {
+  return sendClaim(connection, "claim_winning_bid", listingId);
+}
+
+export function claimLosingBidOnChain(connection: ConnectedAztecWallet, listingId: string): Promise<string> {
+  return sendClaim(connection, "claim_losing_bid", listingId);
+}
+
+export function claimLateRevealOnChain(connection: ConnectedAztecWallet, listingId: string): Promise<string> {
+  return sendClaim(connection, "claim_late_reveal", listingId);
+}
+
+export function claimStakeAfterClosingOnChain(connection: ConnectedAztecWallet, listingId: string): Promise<string> {
+  return sendClaim(connection, "claim_stake_after_closing", listingId);
 }
 
 export async function confirmClosingOnChain(connection: ConnectedAztecWallet, listingIdHex: string): Promise<string> {

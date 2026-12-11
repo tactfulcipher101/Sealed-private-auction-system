@@ -4,9 +4,10 @@ import { formatCurrency } from "@/lib/demoCrypto";
 import { useEffect, useState } from "react";
 import { Fr } from "@aztec-labs/foundation/curves/bn254";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
-import { readListingOnChain, readSettlementOnChain } from "@/lib/sealedAuction";
+import { closeAuctionOnChain, confirmClosingOnChain, readListingOnChain, readSettlementOnChain } from "@/lib/sealedAuction";
 import { loadBidRecord, loadBidRevealed } from "@/lib/bidRecord";
 import { OnChainBidPanel } from "./OnChainBidPanel";
+import { ClaimPanel } from "./ClaimPanel";
 import { buildShareLink } from "@/lib/shareLink";
 
 interface ListingDetailProps {
@@ -23,6 +24,12 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
   const [chainStatus, setChainStatus] = useState<ChainStatus | null>(null);
   const [linkCopied, setLinkCopied] = useState(false);
   const [settlement, setSettlement] = useState<{ id: string; hasWinner: boolean; winningAmount: bigint } | null>(null);
+  const [closeBusy, setCloseBusy] = useState(false);
+  const [closeError, setCloseError] = useState<string | null>(null);
+  const [closeTx, setCloseTx] = useState<string | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
+  const [confirmError, setConfirmError] = useState<string | null>(null);
+  const [confirmTx, setConfirmTx] = useState<string | null>(null);
 
   useEffect(() => {
     if (!listing.onChain || !connection) return;
@@ -36,7 +43,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
       try {
         const state = await Promise.race([
             readListingOnChain(activeConnection, Fr.fromString(targetListingId)),
-            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("wallet read timed out")), 45000)),
+            new Promise<never>((_, reject) => setTimeout(() => reject(new Error("wallet read timed out")), 150000)),
           ]);
         if (!cancelled) {
           setChainStatus({
@@ -66,6 +73,32 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
       clearInterval(refreshTimer);
     };
   }, [connection, listing.id, listing.onChain]);
+
+  async function handleConfirmClosing() {
+    if (!connection) return;
+    setConfirmError(null);
+    setConfirmBusy(true);
+    try {
+      setConfirmTx(await confirmClosingOnChain(connection, listing.id));
+    } catch (error) {
+      setConfirmError(error instanceof Error ? error.message : "Confirm closing failed.");
+    } finally {
+      setConfirmBusy(false);
+    }
+  }
+
+  async function handleClose() {
+    if (!connection) return;
+    setCloseError(null);
+    setCloseBusy(true);
+    try {
+      setCloseTx(await closeAuctionOnChain(connection, listing.id));
+    } catch (error) {
+      setCloseError(error instanceof Error ? error.message : "Close failed.");
+    } finally {
+      setCloseBusy(false);
+    }
+  }
 
   async function handleCopyLink() {
     const link = buildShareLink(listing);
@@ -109,7 +142,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
     } else if (ownRevealed) {
       ownLine = "Your bid of " + ownBid + " did not win.";
     } else {
-      ownLine = "You committed a bid on this listing but this browser has no record of revealing it. An unrevealed bid cannot win. Its locked funds can be refunded minus a late-reveal penalty (CLI-only claim).";
+      ownLine = "You committed a bid on this listing but this browser has no record of revealing it. An unrevealed bid cannot win. Its locked funds can be refunded minus a late-reveal penalty (use the claim button below).";
     }
   }
 
@@ -156,7 +189,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
       {listing.onChain ? (
         <div className="space-y-2 rounded-lg border border-emerald-500/25 bg-emerald-500/5 p-4">
           <p className="text-xs leading-relaxed text-amber-100/90">
-            This permissionless listing is not independently verified. Bids can be committed while it is open and manually revealed from the bidder&apos;s wallet after close. Claims are CLI-only because they require the auction key in the claimant&apos;s PXE; never enter that secret here.
+            This permissionless listing is not independently verified. Bids can be committed while it is open and manually revealed from the bidder&apos;s wallet after close. Claims are sent from the bidder wallet that committed the bid, using the private escrow held by that wallet.
           </p>
           <p className="text-[11px] leading-5 text-slate-400">
             The descriptive metadata shown here is local to this browser session; it is not stored in the auction contract.
@@ -166,6 +199,16 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
           </p>
           {chainStatus?.id === listing.id && (
             <p className="font-mono text-[11px] text-emerald-200/80">{chainStatus.line}</p>
+          )}
+          {connection && closePassed && (
+            <div className="space-y-1">
+              <button type="button" onClick={() => void handleClose()} disabled={closeBusy || closeTx !== null} className="w-full rounded-lg border border-slate-700 py-2 text-xs text-slate-100 disabled:opacity-50">
+                {closeBusy ? "Submitting close..." : closeTx ? "Close submitted" : "Close auction"}
+              </button>
+              <p className="text-[11px] leading-5 text-slate-400">Anyone can close once the close time has passed. Reveal opens after the close transaction is mined.</p>
+              {closeTx && <p className="break-all font-mono text-[10px] text-emerald-200/80">Close tx {closeTx}</p>}
+              {closeError && <p className="break-words text-[11px] text-rose-300">{closeError}</p>}
+            </div>
           )}
           {connection && !isOwnListing && (currentStatus === BigInt(1) || currentStatus === BigInt(2)) && (
             <OnChainBidPanel
@@ -189,10 +232,27 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
                   ? "Auction settled. Winning bid: " + settled.winningAmount.toString() + " " + listing.currency
                   : "Auction settled with no winner. No bid was revealed in time."}
               </p>
-              {ownLine !== null && (
+              {connection && isOwnListing && listing.category === "real-estate" && settled.hasWinner && (
+                  <div className="space-y-1">
+                    <button type="button" onClick={() => void handleConfirmClosing()} disabled={confirmBusy || confirmTx !== null} className="w-full rounded-lg bg-slate-100 py-2 text-sm font-medium text-slate-950 disabled:opacity-50">
+                      {confirmBusy ? "Waiting for wallet..." : confirmTx ? "Closing confirmed" : "Confirm legal closing completed"}
+                    </button>
+                    <p className="text-[11px] leading-5 text-slate-400">Only the seller can confirm. This moves no funds. It unlocks the stake claim for the winner.</p>
+                    {confirmTx && <p className="break-all font-mono text-[10px] text-emerald-200/80">Confirm tx {confirmTx}</p>}
+                    {confirmError && <p className="break-words text-[11px] text-rose-300">{confirmError}</p>}
+                  </div>
+                )}
+                {ownLine !== null && (
               <p className="text-[11px] text-slate-300">{ownLine}</p>
             )}
-              <p className="text-[11px] text-slate-400">Payouts and refunds are CLI-only claims for now.</p>
+              {connection && !isOwnListing && (
+                <ClaimPanel
+                  connection={connection}
+                  listingId={listing.id}
+                  isRealEstate={listing.category === "real-estate"}
+                  outcome={ownBid === null ? null : settled.hasWinner && BigInt(ownBid) === settled.winningAmount ? "won" : ownRevealed ? "lost" : "unrevealed"}
+                />
+              )}
             </div>
           )}
           {listing.transactionHash && (

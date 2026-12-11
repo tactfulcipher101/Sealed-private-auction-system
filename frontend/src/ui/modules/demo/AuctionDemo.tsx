@@ -171,7 +171,7 @@ export function AuctionDemo() {
       </div>
 
       <p className="mb-8 rounded-lg border border-amber-500/20 bg-amber-500/5 px-4 py-3 text-xs leading-5 text-amber-100/80">
-        Wallet connected. Listings on a newly deployed contract are permissionless and unverified. Bid reveal is manual from the bidder wallet; claims are CLI-only and require the auction key in the claimant&apos;s PXE.
+        Wallet connected. Listings on a newly deployed contract are permissionless and unverified. Bid reveal is manual from the bidder wallet; claims are sent from the bidder wallet.
       </p>
 
       {sharedStatus && (
