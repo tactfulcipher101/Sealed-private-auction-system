@@ -11,6 +11,7 @@ import { LiveAuctionRoom } from "./LiveAuctionRoom";
 import { SettlementReveal } from "./SettlementReveal";
 import { SellAssetForm } from "./SellAssetForm";
 import { ConfirmClosingPanel } from "./ConfirmClosingPanel";
+import { FaucetPanel } from "./FaucetPanel";
 import { SettlementStepsPanel } from "./SettlementStepsPanel";
 import { loadOnChainListings, loadListingByIdOnChain } from "@/lib/sealedAuction";
 import { parseShareLink } from "@/lib/shareLink";
@@ -208,6 +209,8 @@ export function AuctionDemo() {
           </button>
         </div>
       )}
+
+      {step === "catalog" && <FaucetPanel connection={connection} />}
 
       {step === "catalog" && (
         <ListingCatalog
