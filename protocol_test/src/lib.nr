@@ -392,3 +392,147 @@ unconstrained fn v9_create_listing_rejects_unknown_category() {
         8007, token, 100, now + 1000, now + 2000, seller, 2, 0, 0,
     ));
 }
+
+unconstrained fn setup_pausable_auction(
+    env: &mut TestEnvironment,
+) -> (AztecAddress, AztecAddress, AztecAddress, [AztecAddress; 3]) {
+    let seller = env.create_light_account();
+    let guardian_one = env.create_light_account();
+    let guardian_two = env.create_light_account();
+    let guardian_three = env.create_light_account();
+    let guardians = [guardian_one, guardian_two, guardian_three];
+    let token = env.deploy("@private_token/PrivateToken").without_initializer();
+    let auction = deploy_with_params(env, guardians, 2, 300, 2000, 10000, get_escrow_class_id());
+    (seller, token, auction, guardians)
+}
+
+#[test]
+unconstrained fn v9_pause_and_unpause_each_need_the_guardian_threshold() {
+    let mut env = TestEnvironment::new();
+    let (seller, _token, auction, guardians) = setup_pausable_auction(&mut env);
+    assert(!env.call_public(seller, SealedAuction::at(auction).get_paused()), "a fresh deployment starts unpaused");
+    env.call_public(guardians[0], SealedAuction::at(auction).approve_pause());
+    assert(!env.call_public(seller, SealedAuction::at(auction).get_paused()), "one vote is below the threshold of two");
+    env.call_public(guardians[1], SealedAuction::at(auction).approve_pause());
+    assert(env.call_public(seller, SealedAuction::at(auction).get_paused()), "two votes reach the threshold");
+    env.call_public(guardians[2], SealedAuction::at(auction).approve_unpause());
+    assert(env.call_public(seller, SealedAuction::at(auction).get_paused()), "one unpause vote is below the threshold");
+    env.call_public(guardians[0], SealedAuction::at(auction).approve_unpause());
+    assert(!env.call_public(seller, SealedAuction::at(auction).get_paused()), "two unpause votes lift the pause");
+    env.call_public(guardians[0], SealedAuction::at(auction).approve_pause());
+    assert(!env.call_public(seller, SealedAuction::at(auction).get_paused()), "earlier votes were cleared, one new vote must not pause");
+}
+
+#[test(should_fail_with = "only a pause guardian can vote")]
+unconstrained fn v9_non_guardian_pause_vote_reverts() {
+    let mut env = TestEnvironment::new();
+    let (_seller, _token, auction, _guardians) = setup_pausable_auction(&mut env);
+    let outsider = env.create_light_account();
+    env.call_public(outsider, SealedAuction::at(auction).approve_pause());
+}
+
+#[test(should_fail_with = "protocol is already in the requested state")]
+unconstrained fn v9_unpause_vote_on_unpaused_protocol_reverts() {
+    let mut env = TestEnvironment::new();
+    let (_seller, _token, auction, guardians) = setup_pausable_auction(&mut env);
+    env.call_public(guardians[0], SealedAuction::at(auction).approve_unpause());
+}
+
+#[test(should_fail_with = "protocol is paused")]
+unconstrained fn v9_paused_commit_bid_reverts() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction, guardians) = setup_pausable_auction(&mut env);
+    let escrow = deploy_escrow_for_auction(&mut env, ESCROW_SECRET, auction);
+    let bidder = env.create_contract_account();
+    env.call_private(bidder, PrivateToken::at(token).faucet(700));
+    let close_timestamp = env.last_block_timestamp() + 1000;
+    let reveal_deadline = close_timestamp + 1000;
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        9001, token, 100, close_timestamp, reveal_deadline, seller, 0, 0, 0,
+    ));
+    add_private_authwit_from_call(
+        env, bidder, auction,
+        PrivateToken::at(token).transfer_in_private(bidder, escrow, 110, TOKEN_AUTHWIT_NONCE),
+    );
+    env.call_public(guardians[0], SealedAuction::at(auction).approve_pause());
+    env.call_public(guardians[1], SealedAuction::at(auction).approve_pause());
+    env.call_private_opts(
+        bidder, CallPrivateOptions::new().with_additional_scopes([auction, token, escrow]),
+        SealedAuction::at(auction).commit_bid(9001, 110, 0x9001, TOKEN_AUTHWIT_NONCE, ESCROW_SECRET),
+    );
+}
+
+unconstrained fn setup_open_listing(
+    env: &mut TestEnvironment,
+    listing_id: Field,
+) -> (AztecAddress, AztecAddress, AztecAddress, AztecAddress, AztecAddress, u64) {
+    let (seller, token, auction, _guardians) = setup_pausable_auction(env);
+    let escrow = deploy_escrow_for_auction(env, ESCROW_SECRET, auction);
+    let bidder = env.create_contract_account();
+    env.call_private(bidder, PrivateToken::at(token).faucet(700));
+    let close_timestamp = env.last_block_timestamp() + 1000;
+    let reveal_deadline = close_timestamp + 1000;
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        listing_id, token, 100, close_timestamp, reveal_deadline, seller, 0, 0, 0,
+    ));
+    (seller, token, auction, escrow, bidder, close_timestamp)
+}
+
+unconstrained fn try_commit(
+    env: &mut TestEnvironment,
+    bidder: AztecAddress,
+    auction: AztecAddress,
+    token: AztecAddress,
+    escrow: AztecAddress,
+    listing_id: Field,
+    amount: u128,
+) {
+    add_private_authwit_from_call(
+        *env, bidder, auction,
+        PrivateToken::at(token).transfer_in_private(bidder, escrow, amount, TOKEN_AUTHWIT_NONCE),
+    );
+    env.call_private_opts(
+        bidder, CallPrivateOptions::new().with_additional_scopes([auction, token, escrow]),
+        SealedAuction::at(auction).commit_bid(listing_id, amount, listing_id, TOKEN_AUTHWIT_NONCE, ESCROW_SECRET),
+    );
+}
+
+#[test(should_fail_with = "seller cannot bid on own listing")]
+unconstrained fn v9_seller_cannot_bid_on_own_listing() {
+    let mut env = TestEnvironment::new();
+    let (creator, token, auction, _guardians) = setup_pausable_auction(&mut env);
+    let escrow = deploy_escrow_for_auction(&mut env, ESCROW_SECRET, auction);
+    let seller_bidder = env.create_contract_account();
+    env.call_private(seller_bidder, PrivateToken::at(token).faucet(700));
+    let close_timestamp = env.last_block_timestamp() + 1000;
+    let reveal_deadline = close_timestamp + 1000;
+    env.call_public(creator, SealedAuction::at(auction).create_listing(
+        9101, token, 100, close_timestamp, reveal_deadline, seller_bidder, 0, 0, 0,
+    ));
+    try_commit(&mut env, seller_bidder, auction, token, escrow, 9101, 110);
+}
+
+#[test(should_fail_with = "bid is below reserve price")]
+unconstrained fn v9_commit_below_reserve_reverts() {
+    let mut env = TestEnvironment::new();
+    let (_seller, token, auction, escrow, bidder, _close) = setup_open_listing(&mut env, 9102);
+    try_commit(&mut env, bidder, auction, token, escrow, 9102, 90);
+}
+
+#[test(should_fail_with = "auction is closed")]
+unconstrained fn v9_commit_after_close_time_reverts() {
+    let mut env = TestEnvironment::new();
+    let (_seller, token, auction, escrow, bidder, close_timestamp) = setup_open_listing(&mut env, 9103);
+    env.mine_block_at(close_timestamp + 1);
+    try_commit(&mut env, bidder, auction, token, escrow, 9103, 110);
+}
+
+#[test(should_fail_with = "auction is not open")]
+unconstrained fn v9_close_auction_twice_reverts() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction, escrow, bidder, close_timestamp) = setup_open_listing(&mut env, 9104);
+    try_commit(&mut env, bidder, auction, token, escrow, 9104, 110);
+    env.mine_block_at(close_timestamp + 1);
+    env.call_public(seller, SealedAuction::at(auction).close_auction(9104));
+    env.call_public(seller, SealedAuction::at(auction).close_auction(9104));
+}
