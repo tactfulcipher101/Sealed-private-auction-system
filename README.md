@@ -39,8 +39,8 @@ Listing creation is permissionless in this demo: any account can create listings
 
 - Use Node.js 24 or later for Aztec TXE tests. `aztec compile` works under Node.js 20.
 - Compile: `aztec compile --workspace`
-- Test: `cd protocol_test && TXE_WORKERS=1 aztec test`. The v9 suite has 3 tests: late claim, winner and loser claims, and real-estate stake return. All 3 passed on 2026-12-05 with Aztec 6.0.0. Do not interrupt a run.
-- The 44 tests of the earlier design have not been ported to v9. None of the 3 v9 tests is marked `should_fail`, and no mutation checks have been recorded for them.
+- Test: `cd protocol_test && TXE_WORKERS=1 aztec test`. The v9 suite has 17 tests: 3 flow tests (late claim, winner and loser claims, real-estate stake return) and 14 `should_fail` revert checks (constructor bounds, listing creation rules, asset verifier rotation). All 17 passed on 2026-12-12 with Aztec 6.0.0. Do not interrupt a run.
+- The 44 tests of the earlier design have not been fully ported to v9. The pause, commit and reveal timing, double claim and no-bid tests are still missing, and no mutation checks have been recorded.
 - Older note from the 5.x toolchain; it has not been updated for 6.0.0: compiling against aztec-nr 5.2.0 instead of 5.0.0 succeeds but prints 148 compiler bug diagnostics, all located in aztec-nr library files. It is not known whether they matter. The 5.0.0 compile prints none of them.
 
 ## Frontend and deployment

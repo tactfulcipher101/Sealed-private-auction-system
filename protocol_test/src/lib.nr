@@ -229,3 +229,166 @@ unconstrained fn v9_real_estate_winner_gets_stake_back_after_closing() {
     assert_eq(seller_balance, 146);
     assert_eq(treasury_balance, 4);
 }
+
+unconstrained fn deploy_with_params(
+    env: &mut TestEnvironment,
+    guardians: [AztecAddress; 3],
+    threshold: u8,
+    fee: u128,
+    penalty: u128,
+    slash: u128,
+    escrow_class_id: Field,
+) -> AztecAddress {
+    let seller = env.create_light_account();
+    let treasury = env.create_light_account();
+    env.deploy("@sealed_auction/SealedAuction").with_public_initializer(
+        seller,
+        SealedAuction::interface().constructor(treasury, seller, guardians, threshold, fee, penalty, slash, escrow_class_id),
+    )
+}
+
+unconstrained fn setup_default_auction(env: &mut TestEnvironment) -> (AztecAddress, AztecAddress, AztecAddress) {
+    let seller = env.create_light_account();
+    let guardian_one = env.create_light_account();
+    let guardian_two = env.create_light_account();
+    let guardian_three = env.create_light_account();
+    let token = env.deploy("@private_token/PrivateToken").without_initializer();
+    let auction = deploy_with_params(
+        env, [guardian_one, guardian_two, guardian_three], 2, 300, 2000, 10000, get_escrow_class_id(),
+    );
+    (seller, token, auction)
+}
+
+#[test(should_fail_with = "settlement fee exceeds 1000 basis points")]
+unconstrained fn v9_constructor_rejects_fee_above_cap() {
+    let mut env = TestEnvironment::new();
+    let g1 = env.create_light_account();
+    let g2 = env.create_light_account();
+    let g3 = env.create_light_account();
+    let _auction = deploy_with_params(&mut env, [g1, g2, g3], 2, 1001, 2000, 10000, get_escrow_class_id());
+}
+
+#[test(should_fail_with = "late reveal penalty exceeds 5000 basis points")]
+unconstrained fn v9_constructor_rejects_penalty_above_cap() {
+    let mut env = TestEnvironment::new();
+    let g1 = env.create_light_account();
+    let g2 = env.create_light_account();
+    let g3 = env.create_light_account();
+    let _auction = deploy_with_params(&mut env, [g1, g2, g3], 2, 300, 5001, 10000, get_escrow_class_id());
+}
+
+#[test(should_fail_with = "slash seller share exceeds 10000 basis points")]
+unconstrained fn v9_constructor_rejects_slash_share_above_cap() {
+    let mut env = TestEnvironment::new();
+    let g1 = env.create_light_account();
+    let g2 = env.create_light_account();
+    let g3 = env.create_light_account();
+    let _auction = deploy_with_params(&mut env, [g1, g2, g3], 2, 300, 2000, 10001, get_escrow_class_id());
+}
+
+#[test(should_fail_with = "pause threshold exceeds guardian count")]
+unconstrained fn v9_constructor_rejects_threshold_above_guardian_count() {
+    let mut env = TestEnvironment::new();
+    let g1 = env.create_light_account();
+    let g2 = env.create_light_account();
+    let g3 = env.create_light_account();
+    let _auction = deploy_with_params(&mut env, [g1, g2, g3], 4, 300, 2000, 10000, get_escrow_class_id());
+}
+
+#[test(should_fail_with = "pause guardians must be distinct")]
+unconstrained fn v9_constructor_rejects_duplicate_guardians() {
+    let mut env = TestEnvironment::new();
+    let g1 = env.create_light_account();
+    let g3 = env.create_light_account();
+    let _auction = deploy_with_params(&mut env, [g1, g1, g3], 2, 300, 2000, 10000, get_escrow_class_id());
+}
+
+#[test(should_fail_with = "escrow class id cannot be zero")]
+unconstrained fn v9_constructor_rejects_zero_escrow_class_id() {
+    let mut env = TestEnvironment::new();
+    let g1 = env.create_light_account();
+    let g2 = env.create_light_account();
+    let g3 = env.create_light_account();
+    let _auction = deploy_with_params(&mut env, [g1, g2, g3], 2, 300, 2000, 10000, 0);
+}
+
+#[test(should_fail_with = "reserve price must be positive")]
+unconstrained fn v9_create_listing_rejects_zero_reserve() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8001, token, 0, now + 1000, now + 2000, seller, 0, 0, 0,
+    ));
+}
+
+#[test(should_fail_with = "close time must be in the future")]
+unconstrained fn v9_create_listing_rejects_close_in_past() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8002, token, 100, 1, now + 2000, seller, 0, 0, 0,
+    ));
+}
+
+#[test(should_fail_with = "reveal deadline must follow close time")]
+unconstrained fn v9_create_listing_rejects_reveal_not_after_close() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8003, token, 100, now + 1000, now + 1000, seller, 0, 0, 0,
+    ));
+}
+
+#[test(should_fail_with = "listing id already used")]
+unconstrained fn v9_create_listing_rejects_reused_id() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8004, token, 100, now + 1000, now + 2000, seller, 0, 0, 0,
+    ));
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8004, token, 100, now + 1000, now + 2000, seller, 0, 0, 0,
+    ));
+}
+
+#[test(should_fail_with = "only the current asset verifier can rotate the role")]
+unconstrained fn v9_update_asset_verifier_rejects_non_verifier() {
+    let mut env = TestEnvironment::new();
+    let (_seller, _token, auction) = setup_default_auction(&mut env);
+    let outsider = env.create_light_account();
+    env.call_public(outsider, SealedAuction::at(auction).update_asset_verifier(outsider));
+}
+
+#[test(should_fail_with = "real-estate listings require a nonzero stake")]
+unconstrained fn v9_create_listing_rejects_real_estate_without_stake() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8005, token, 100, now + 1000, now + 2000, seller, 1, 0, 100,
+    ));
+}
+
+#[test(should_fail_with = "mobile-goods listings cannot require a stake")]
+unconstrained fn v9_create_listing_rejects_mobile_goods_with_stake() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8006, token, 100, now + 1000, now + 2000, seller, 0, 500, 0,
+    ));
+}
+
+#[test(should_fail_with = "unknown listing category")]
+unconstrained fn v9_create_listing_rejects_unknown_category() {
+    let mut env = TestEnvironment::new();
+    let (seller, token, auction) = setup_default_auction(&mut env);
+    let now = env.last_block_timestamp();
+    env.call_public(seller, SealedAuction::at(auction).create_listing(
+        8007, token, 100, now + 1000, now + 2000, seller, 2, 0, 0,
+    ));
+}
