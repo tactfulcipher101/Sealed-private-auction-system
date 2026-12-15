@@ -157,7 +157,9 @@ async function registerAuctionWithWallet(connection: ConnectedAztecWallet, artif
 
 const SCOPED_FUNCTION_NAMES = new Set(["commit_bid", "claim_winning_bid", "claim_losing_bid", "claim_late_reveal", "claim_stake_after_closing"]);
 
-export function buildCapabilityManifest(): AppCapabilities {
+export function buildCapabilityManifest(escrowAddresses?: AztecAddress[]): AppCapabilities {
+  const scopeGrant: AztecAddress[] | "*" = escrowAddresses && escrowAddresses.length > 0 ? escrowAddresses : "*";
+  const escrowWithdrawPatterns = (escrowAddresses ?? []).map((escrowAddress) => ({ contract: escrowAddress, function: "withdraw", additionalScopes: scopeGrant }));
   const config = getNetworkConfig();
   const auctionAddress = configuredAddress(config.contractAddress, "Auction contract");
   const tokenAddresses = Object.values(config.tokenAddresses)
@@ -171,8 +173,8 @@ export function buildCapabilityManifest(): AppCapabilities {
       { type: "contracts", contracts: "*" as const, canRegister: true, canGetMetadata: true }, { type: "data", privateEvents: { contracts: [auctionAddress] } },
       {
         type: "simulation",
-        transactions: { scope: [{ contract: auctionAddress, function: "*", additionalScopes: "*" as const }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*" })), ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally" }] : [])] },
-        utilities: { scope: [{ contract: auctionAddress, function: "*" }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*" }))] },
+        transactions: { scope: [...escrowWithdrawPatterns, { contract: auctionAddress, function: "*", additionalScopes: scopeGrant }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*", additionalScopes: scopeGrant })), ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally", additionalScopes: scopeGrant }] : [])] },
+        utilities: { scope: [{ contract: auctionAddress, function: "*", additionalScopes: scopeGrant }, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "*", additionalScopes: scopeGrant }))] },
       },
       {
         type: "transaction",
@@ -188,9 +190,9 @@ export function buildCapabilityManifest(): AppCapabilities {
             "claim_winning_bid",
             "claim_losing_bid",
               "confirm_closing",
-          ].map((functionName) => ({ contract: auctionAddress, function: functionName, ...(SCOPED_FUNCTION_NAMES.has(functionName) ? { additionalScopes: "*" as const } : {}) })),
-          ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "faucet" })),
-          ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally" }] : []),
+          ].map((functionName) => ({ contract: auctionAddress, function: functionName, ...(SCOPED_FUNCTION_NAMES.has(functionName) ? { additionalScopes: scopeGrant } : {}) })),
+          ...escrowWithdrawPatterns, ...tokenAddresses.map((tokenAddress) => ({ contract: tokenAddress, function: "faucet" })),
+          ...(config.sponsoredFpcAddress ? [{ contract: configuredAddress(config.sponsoredFpcAddress, "Sponsored FPC"), function: "sponsor_unconditionally", additionalScopes: scopeGrant }] : []),
         ],
       },
     ],
@@ -591,6 +593,13 @@ async function sendClaim(connection: ConnectedAztecWallet, functionName: ClaimFu
     throw new Error("No escrow was found for this wallet. Claims need the private escrow event from this wallet's own commit.");
   }
   const auction = Contract.at(auctionAddress, auctionArtifact, connection.wallet);
+  if (escrows.length > 0) {
+    try {
+      await connection.wallet.requestCapabilities(buildCapabilityManifest(escrows.map((escrow) => escrow.address)));
+    } catch (capabilityError) {
+      console.warn("claim requestCapabilities failed:", capabilityError);
+    }
+  }
   const methods = auction.methods as unknown as ClaimMethods;
   const { receipt } = await methods[functionName](Fr.fromString(listingIdHex)).send({
     from: bidderAddress,
