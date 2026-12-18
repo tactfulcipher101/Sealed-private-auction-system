@@ -158,7 +158,7 @@ async function registerAuctionWithWallet(connection: ConnectedAztecWallet, artif
 const SCOPED_FUNCTION_NAMES = new Set(["commit_bid", "claim_winning_bid", "claim_losing_bid", "claim_late_reveal", "claim_stake_after_closing"]);
 
 export function buildCapabilityManifest(escrowAddresses?: AztecAddress[]): AppCapabilities {
-  const scopeGrant: AztecAddress[] | "*" = escrowAddresses && escrowAddresses.length > 0 ? escrowAddresses : "*";
+  const scopeGrant: AztecAddress[] | "*" = "*";
   const escrowWithdrawPatterns = (escrowAddresses ?? []).map((escrowAddress) => ({ contract: escrowAddress, function: "withdraw", additionalScopes: scopeGrant }));
   const config = getNetworkConfig();
   const auctionAddress = configuredAddress(config.contractAddress, "Auction contract");
