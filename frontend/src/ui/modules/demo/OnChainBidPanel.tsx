@@ -26,6 +26,7 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
   const [faucetText, setFaucetText] = useState("1000");
   const [faucetStatus, setFaucetStatus] = useState<string | null>(null);
   const [isFauceting, setIsFauceting] = useState(false);
+  const [showBackupDetails, setShowBackupDetails] = useState(false);
   const reservePrice = BigInt(listing.reservePrice);
   const hasWholeBidAmount = /^\d{1,39}$/.test(amountText);
   const bidAmount = hasWholeBidAmount ? BigInt(amountText) : null;
@@ -155,9 +156,10 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
       {errorText && <p className="break-words text-[11px] text-rose-300">{errorText}</p>}
       {(committed ?? pendingReceipt) && (
         <div className="space-y-1 rounded border border-amber-500/30 bg-amber-500/5 p-3">
-          <p className="text-[11px] font-semibold text-amber-100">Save these now. They are shown once and not stored. Keep the escrow secret as a backup in case the wallet cannot recover it.</p>
+          <p className="text-[11px] text-amber-100">Your bid receipt is ready. This page does not store it. Show the backup details and copy them if you want a backup.</p>
+          <button type="button" aria-expanded={showBackupDetails} onClick={() => setShowBackupDetails((current) => !current)} className="text-[11px] text-amber-200 underline">{showBackupDetails ? "Hide backup details" : "Show backup details"}</button>
           {!committed && <p className="text-[11px] text-amber-100/80">Not confirmed yet. If this page times out, check the explorer: the transaction may still have mined.</p>}
-          <pre className="overflow-x-auto text-[10px] leading-4 text-slate-200">{JSON.stringify(committed ?? pendingReceipt, null, 2)}</pre>
+          {showBackupDetails && <pre className="overflow-x-auto text-[10px] leading-4 text-slate-200">{JSON.stringify(committed ?? pendingReceipt, null, 2)}</pre>}
         </div>
       )}
     </div>
