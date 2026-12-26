@@ -4,6 +4,7 @@ const nextConfig: NextConfig = {
   turbopack: {
     resolveAlias: {
       "next/dist/compiled/buffer": "buffer",
+      net: { browser: "./src/lib/emptyModule.js" },
     },
   },
 };

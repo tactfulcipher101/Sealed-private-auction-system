@@ -8,7 +8,8 @@
     "prebuild": "node scripts/sync-aztec-artifact.mjs",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "postinstall": "node scripts/fix-sqlite-build.mjs"
   },
   "dependencies": {
     "@aztec-labs/aztec.js": "6.0.0",
@@ -16,6 +17,7 @@
     "@aztec-labs/standard-contracts": "6.0.0",
     "@aztec-labs/stdlib": "6.0.0",
     "@aztec-labs/wallet-sdk": "6.0.0",
+    "@aztec-labs/wallets": "6.0.0",
     "buffer": "6.0.3",
     "clsx": "^2.1.1",
     "framer-motion": "^13.4.0",

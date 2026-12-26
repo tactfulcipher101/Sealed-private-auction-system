@@ -6,7 +6,7 @@ import { getNetworkConfig } from "@/lib/network";
 
 export interface ConnectedAztecWallet {
   address: string;
-  provider: WalletProvider;
+  provider?: WalletProvider;
   wallet: Wallet;
   disconnect: () => Promise<void>;
 }

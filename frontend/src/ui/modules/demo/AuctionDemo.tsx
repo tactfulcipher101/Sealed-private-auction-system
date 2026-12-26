@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { Gavel, Tags, LogOut } from "lucide-react";
 import { demoListings, type Listing, type SimulatedBid } from "@/lib/demoData";
 import { WalletConnect } from "./WalletConnect";
+import { QuickStart } from "./QuickStart";
 import { ListingCatalog } from "./ListingCatalog";
 import { ListingDetail } from "./ListingDetail";
 import { BidCommitForm } from "./BidCommitForm";
@@ -154,6 +155,8 @@ export function AuctionDemo() {
               You opened a link to the listing &quot;{pendingShareTitle}&quot;. Connect your wallet and it will open automatically.
             </p>
           )}
+          <QuickStart onConnected={setConnection} />
+          <h2 className="mb-3 text-sm font-semibold text-slate-200">Use my wallet</h2>
           <WalletConnect onConnected={setConnection} />
       </div>
     );
