@@ -152,7 +152,7 @@ export function AuctionDemo() {
       <div className="max-w-2xl mx-auto px-4 sm:px-6 py-10 sm:py-16">
         {pendingShareTitle && (
             <p className="mb-6 rounded-lg border border-emerald-500/20 bg-emerald-500/5 px-4 py-3 text-xs leading-5 text-emerald-100/90">
-              You opened a link to the listing &quot;{pendingShareTitle}&quot;. Connect your wallet and it will open automatically.
+              You opened a link to the listing &quot;{pendingShareTitle}&quot;. Use quick start or your own wallet and it will open automatically.
             </p>
           )}
           <QuickStart onConnected={setConnection} />

@@ -192,7 +192,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
             This permissionless listing is not independently verified. Bids can be committed while it is open and manually revealed from the bidder&apos;s wallet after close. Claims are sent from the bidder wallet that committed the bid, using the private escrow held by that wallet.
           </p>
           <p className="text-[11px] leading-5 text-slate-400">
-            The descriptive metadata shown here is local to this browser session; it is not stored in the auction contract.
+            The description shown here comes from this browser or the share link. It is not stored in the auction contract.
           </p>
           <p className="break-all font-mono text-[10px] text-slate-300">
             Listing id: <span className="select-all">{listing.id}</span>
