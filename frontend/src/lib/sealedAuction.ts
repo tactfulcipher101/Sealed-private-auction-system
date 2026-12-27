@@ -13,6 +13,7 @@ import { getConfiguredChainInfo, type ConnectedAztecWallet } from "@/lib/aztecWa
 import type { Listing } from "@/lib/demoData";
 import { getNetworkConfig, type SupportedCurrency } from "@/lib/network";
 import { ON_CHAIN_LISTING_METADATA } from "@/lib/onChainListings";
+import { passkeyEscrowSecret } from "@/lib/embeddedWallet";
 import { SponsoredFeePaymentMethod } from "@aztec-labs/aztec.js/fee";
 
 export type AuctionArtifact = ContractArtifact & {
@@ -435,7 +436,7 @@ export async function commitBidOnChain(
   const totalLocked = input.amount + stake;
   const listingId = Fr.fromString(input.listingId);
   const salt = Fr.random();
-  const escrowSecret = Fr.random();
+  const escrowSecret = (await passkeyEscrowSecret(connection.address, listingId.toString())) ?? Fr.random();
   const escrow = await deriveEscrow(escrowSecret, auctionAddress);
   const tokenAuthwitNonce = Fr.random();
   input.onSaltReady?.({ listingId: input.listingId, amount: input.amount.toString(), salt: salt.toString(), tokenAuthwitNonce: tokenAuthwitNonce.toString(), escrowAddress: escrow.address.toString(), escrowSecret: escrowSecret.toString() });
@@ -845,4 +846,18 @@ export function closeAuctionOnChain(connection: ConnectedAztecWallet, listingIdH
 
 export function finalizeSettlementOnChain(connection: ConnectedAztecWallet, listingIdHex: string): Promise<string> {
   return sendPublicListingCall(connection, "finalize_settlement", listingIdHex);
+}
+
+export async function readTestBalance(connection: ConnectedAztecWallet, currency: SupportedCurrency): Promise<bigint> {
+  const config = getNetworkConfig();
+  const tokenAddress = configuredAddress(config.tokenAddresses[currency] ?? null, `${currency} token`);
+  const owner = configuredAddress(connection.address, "Connected account");
+  const tokenArtifact = await getPrivateTokenArtifact();
+  await registerTokenWithWallet(connection, tokenArtifact, tokenAddress);
+  await registerHandshakeRegistryWithWallet(connection);
+  const token = Contract.at(tokenAddress, tokenArtifact, connection.wallet);
+  const methods = token.methods as unknown as { balance_of_private: (owner: AztecAddress) => { simulate: (options: { from: AztecAddress }) => Promise<unknown> } };
+  const simulated = await methods.balance_of_private(owner).simulate({ from: owner });
+  const value = (simulated as { result?: unknown }).result ?? simulated;
+  return BigInt(String(value));
 }

@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
-import { faucetTestTokens } from "@/lib/sealedAuction";
+import { faucetTestTokens, readTestBalance } from "@/lib/sealedAuction";
 
 interface FaucetPanelProps {
   connection: ConnectedAztecWallet;
@@ -13,6 +13,20 @@ export function FaucetPanel({ connection }: FaucetPanelProps) {
   const [isMinting, setIsMinting] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
   const [mintTxHash, setMintTxHash] = useState<string | null>(null);
+  const [balanceText, setBalanceText] = useState<string | null>(null);
+  const [isReading, setIsReading] = useState(false);
+
+  async function showBalance() {
+    setErrorText(null);
+    setIsReading(true);
+    try {
+      setBalanceText((await readTestBalance(connection, "TEST")).toString());
+    } catch (error) {
+      setErrorText(error instanceof Error ? error.message : "Could not read the balance.");
+    } finally {
+      setIsReading(false);
+    }
+  }
 
   async function handleMint() {
     setErrorText(null);
@@ -24,6 +38,7 @@ export function FaucetPanel({ connection }: FaucetPanelProps) {
     setIsMinting(true);
     try {
       setMintTxHash(await faucetTestTokens(connection, "TEST", BigInt(amountText)));
+      setBalanceText(null);
     } catch (error) {
       setErrorText(error instanceof Error ? error.message : "Faucet failed.");
     } finally {
@@ -56,6 +71,12 @@ export function FaucetPanel({ connection }: FaucetPanelProps) {
         </button>
       </div>
       {mintTxHash && <p className="break-all font-mono text-[10px] text-emerald-200/80">Faucet tx {mintTxHash}</p>}
+      {!connection.provider && (
+        <button type="button" onClick={() => void showBalance()} disabled={isReading || isMinting} className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-100 disabled:opacity-50">
+          {isReading ? "Reading balance..." : "Show balance"}
+        </button>
+      )}
+      {balanceText !== null && <p className="text-xs text-slate-200">Balance: {balanceText} test tokens</p>}
       {errorText && <p className="text-xs text-red-300">{errorText}</p>}
     </div>
   );
