@@ -18,4 +18,7 @@ replaceOnce(
   ],
   '(() => { throw new Error("OPFS async worker is not bundled"); })();',
 );
+// Isolation wakes both OPFS modes, which crashed storage. The wallet only needs SAHPool.
+replaceOnce(["if( !sqlite3.opfs || sqlite3.config.disable?.vfs?.opfs ){"], "if( true /* opfs off */ ){");
+replaceOnce(["if( !sqlite3.opfs || sqlite3.config.disable?.vfs?.['opfs-wl'] ){"], "if( true /* opfs-wl off */ ){");
 writeFileSync(filePath, source);
