@@ -205,6 +205,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
               <button type="button" onClick={() => void handleClose()} disabled={closeBusy || closeTx !== null} className="w-full rounded-lg border border-slate-700 py-2 text-xs text-slate-100 disabled:opacity-50">
                 {closeBusy ? "Submitting close..." : closeTx ? "Close submitted" : "Close auction"}
               </button>
+              {closeBusy && <p className="text-[11px] leading-5 text-slate-400">Keep this tab open. This can take a few minutes.</p>}
               <p className="text-[11px] leading-5 text-slate-400">Anyone can close once the close time has passed. Reveal opens after the close transaction is mined.</p>
               {closeTx && <p className="break-all font-mono text-[10px] text-emerald-200/80">Close tx {closeTx}</p>}
               {closeError && <p className="break-words text-[11px] text-rose-300">{closeError}</p>}
@@ -237,6 +238,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
                     <button type="button" onClick={() => void handleConfirmClosing()} disabled={confirmBusy || confirmTx !== null} className="w-full rounded-lg bg-slate-100 py-2 text-sm font-medium text-slate-950 disabled:opacity-50">
                       {confirmBusy ? "Waiting for wallet..." : confirmTx ? "Closing confirmed" : "Confirm legal closing completed"}
                     </button>
+                    {confirmBusy && <p className="text-[11px] leading-5 text-slate-400">Keep this tab open. This can take a few minutes.</p>}
                     <p className="text-[11px] leading-5 text-slate-400">Only the seller can confirm. This moves no funds. It unlocks the stake claim for the winner.</p>
                     {confirmTx && <p className="break-all font-mono text-[10px] text-emerald-200/80">Confirm tx {confirmTx}</p>}
                     {confirmError && <p className="break-words text-[11px] text-rose-300">{confirmError}</p>}

@@ -347,6 +347,7 @@ export function SellAssetForm({ connection, onListingCreated, onCancel }: SellAs
           {isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : <ArrowUpRight className="h-4 w-4" />}
           {isSubmitting ? "Waiting for Aztec transaction..." : "Publish listing on-chain"}
         </button>
+        {isSubmitting && <p className="text-[11px] leading-5 text-slate-400">Keep this tab open. This can take a few minutes.</p>}
       </form>
     </div>
   );

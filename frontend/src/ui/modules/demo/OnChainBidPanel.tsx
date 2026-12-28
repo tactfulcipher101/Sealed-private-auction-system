@@ -122,6 +122,7 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
           >
             {isRevealing ? "Waiting for wallet and proof..." : revealTxHash ? "Bid revealed" : "Reveal my bid"}
           </button>
+          {!revealTxHash && <p className="text-[11px] leading-5 text-slate-400">{isRevealing ? "Keep this tab open. This can take a few minutes." : "On a phone? Start early, so your reveal lands before the deadline."}</p>}
           {revealTxHash && <p className="break-all font-mono text-[10px] text-emerald-200/80">Reveal tx {revealTxHash}</p>}
         </>
       ) : (
@@ -151,6 +152,7 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
           >
             {isSending ? "Waiting for wallet and proof..." : "Commit bid"}
           </button>
+          {committed === null && <p className="text-[11px] leading-5 text-slate-400">{isSending ? "Keep this tab open. This can take a few minutes." : "On a phone? Give it extra time and bid well before the auction closes."}</p>}
         </>
       )}
       {errorText && <p className="break-words text-[11px] text-rose-300">{errorText}</p>}

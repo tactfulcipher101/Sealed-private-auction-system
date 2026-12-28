@@ -70,6 +70,7 @@ export function FaucetPanel({ connection }: FaucetPanelProps) {
           {isMinting ? "Minting test tokens..." : "Get test tokens"}
         </button>
       </div>
+      {isMinting && <p className="text-[11px] leading-5 text-slate-400">Keep this tab open. This can take a few minutes.</p>}
       {mintTxHash && <p className="break-all font-mono text-[10px] text-emerald-200/80">Faucet tx {mintTxHash}</p>}
       {!connection.provider && (
         <button type="button" onClick={() => void showBalance()} disabled={isReading || isMinting} className="rounded-lg border border-slate-700 px-3 py-1 text-xs text-slate-100 disabled:opacity-50">

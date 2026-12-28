@@ -77,6 +77,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
           >
             {busyKey === claimKey ? "Waiting for wallet and proof..." : txHashes[claimKey] ? "Claim sent" : CLAIM_LABELS[claimKey]}
           </button>
+          {busyKey === claimKey && <p className="text-[11px] leading-5 text-slate-400">Keep this tab open. This can take a few minutes.</p>}
           {txHashes[claimKey] && <p className="break-all font-mono text-[10px] text-emerald-200/80">Claim tx {txHashes[claimKey]}</p>}
         </div>
       ))}
