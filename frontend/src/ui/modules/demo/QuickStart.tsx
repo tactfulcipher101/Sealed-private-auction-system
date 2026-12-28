@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
 import { connectEmbeddedWallet, type PasskeyMode } from "@/lib/embeddedWallet";
 
@@ -11,6 +11,17 @@ interface QuickStartProps {
 export function QuickStart({ onConnected }: QuickStartProps) {
   const [isStarting, setIsStarting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Start the large wallet download when the page opens, not on click.
+  useEffect(() => {
+    // The proving library's largest file, not exported by name. Same choice it makes itself.
+    const provingCode = window.crossOriginIsolated
+      // @ts-ignore
+      ? import("../../../../node_modules/@aztec-foundation/bb.js/dest/browser/barretenberg_wasm/fetch_code/browser/barretenberg-threads.js")
+      // @ts-ignore
+      : import("../../../../node_modules/@aztec-foundation/bb.js/dest/browser/barretenberg_wasm/fetch_code/browser/barretenberg.js");
+    void Promise.all([import("@aztec-labs/wallets/embedded"), import("@aztec-labs/foundation/curves/bn254"), provingCode]).catch(() => {});
+  }, []);
 
   async function start(mode: PasskeyMode) {
     setError(null);
@@ -38,6 +49,7 @@ export function QuickStart({ onConnected }: QuickStartProps) {
           Sign in with passkey
         </button>
       </div>
+      {isStarting && <p className="mt-2 text-xs text-slate-400">The first time on a device can take several minutes. Keep this tab open.</p>}
       {error && <p className="mt-2 text-xs text-red-300">{error}</p>}
     </div>
   );
