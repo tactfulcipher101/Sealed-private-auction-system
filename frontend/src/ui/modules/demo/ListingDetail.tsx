@@ -55,12 +55,12 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
         }
       } catch (error) {
         if (!cancelled) {
-          setChainStatus({
+          setChainStatus((previousStatus) => ({
             id: targetListingId,
             line: `Chain status unavailable: ${error instanceof Error ? error.message : "read failed"}`,
-            status: null,
-              closeTimestamp: null,
-          });
+            status: previousStatus?.id === targetListingId ? previousStatus.status : null,
+            closeTimestamp: previousStatus?.id === targetListingId ? previousStatus.closeTimestamp : null,
+          }));
         }
       } finally {
         inFlight = false;
