@@ -29,7 +29,9 @@ export function QuickStart({ onConnected }: QuickStartProps) {
     try {
       onConnected(await connectEmbeddedWallet(mode));
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not open the account.");
+      const errorMessage = cause instanceof Error ? cause.message : "Could not open the account.";
+      const openElsewhere = errorMessage.includes("already in use by another store instance");
+      setError(openElsewhere ? "SEALED is already open somewhere else. Close your other SEALED tabs, then reload this page. If it still fails, restart your browser." : errorMessage);
     } finally {
       setIsStarting(false);
     }
