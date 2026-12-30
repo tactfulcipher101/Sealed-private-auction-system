@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
 import {
   claimLateRevealOnChain,
@@ -19,6 +19,23 @@ interface ClaimPanelProps {
   listingId: string;
   isRealEstate: boolean;
   outcome: ClaimOutcome;
+}
+
+// Lives outside the component, so leaving the listing does not forget a claim in progress.
+const pendingClaims = new Set<string>();
+const pendingListeners = new Set<() => void>();
+
+function setClaimPending(lookupKey: string, pending: boolean): void {
+  if (pending) pendingClaims.add(lookupKey);
+  else pendingClaims.delete(lookupKey);
+  pendingListeners.forEach((listener) => listener());
+}
+
+function subscribePendingClaims(listener: () => void): () => void {
+  pendingListeners.add(listener);
+  return () => {
+    pendingListeners.delete(listener);
+  };
 }
 
 const CLAIM_LABELS: Record<ClaimKey, string> = {
@@ -42,6 +59,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
 
   const [, setClaimVersion] = useState(0);
   const claimLookupKey = connection.address + ":" + listingId;
+  const claimPending = useSyncExternalStore(subscribePendingClaims, () => pendingClaims.has(claimLookupKey), () => false);
   const [chainClaim, setChainClaim] = useState<{ lookupKey: string; claimed: boolean } | null>(null);
   const chainClaimed = chainClaim?.lookupKey === claimLookupKey ? chainClaim.claimed : null;
   const bidClaimed = chainClaimed === true || loadBidClaimed(connection.address, listingId);
@@ -68,6 +86,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
   async function handleClaim(claimKey: ClaimKey) {
     setErrorText(null);
     setBusyKey(claimKey);
+    setClaimPending(claimLookupKey, true);
     try {
       const txHash =
         claimKey === "winning"
@@ -85,6 +104,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
       else setErrorText(message);
     } finally {
       setBusyKey(null);
+      setClaimPending(claimLookupKey, false);
     }
   }
 
@@ -99,6 +119,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
       </p>
       {!bidClaimed && chainClaimed === false && <p className="text-xs font-medium text-amber-300">Bid found on chain: not claimed yet.</p>}
       {!bidClaimed && outcome === "unrevealed" && <p className="text-[11px] leading-5 text-slate-400">Your locked funds can be refunded minus a late-reveal penalty.</p>}
+      {claimPending && busyKey === null && <p className="text-xs font-medium text-sky-300">Claim pending. Keep this tab open.</p>}
       {bidClaimed && (
         <p className="break-all text-xs font-medium text-emerald-300">
           {outcome === "won" ? "Winning bid paid" : outcome === null ? "Bid already claimed" : "Refund claimed"}
@@ -110,7 +131,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
           <button
             type="button"
             onClick={() => void handleClaim(claimKey)}
-            disabled={busyKey !== null || txHashes[claimKey] !== undefined}
+            disabled={claimPending || busyKey !== null || txHashes[claimKey] !== undefined}
             className="w-full rounded-lg bg-slate-100 py-2 text-sm font-medium text-slate-950 disabled:opacity-50"
           >
             {busyKey === claimKey ? "Waiting for wallet and proof..." : txHashes[claimKey] ? "Claim sent" : CLAIM_LABELS[claimKey]}
