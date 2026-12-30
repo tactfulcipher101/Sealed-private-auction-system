@@ -8,6 +8,7 @@ import {
   claimStakeAfterClosingOnChain,
   claimWinningBidOnChain,
 } from "@/lib/sealedAuction";
+import { loadBidClaimed, markBidClaimed } from "@/lib/bidRecord";
 
 type ClaimOutcome = "won" | "lost" | "unrevealed" | null;
 type ClaimKey = "winning" | "losing" | "late" | "stake";
@@ -38,6 +39,14 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
   const [errorText, setErrorText] = useState<string | null>(null);
   const [txHashes, setTxHashes] = useState<Partial<Record<ClaimKey, string>>>({});
 
+  const [, setClaimVersion] = useState(0);
+  const bidClaimed = loadBidClaimed(connection.address, listingId);
+
+  function rememberBidClaimed() {
+    markBidClaimed(connection.address, listingId);
+    setClaimVersion((previousVersion) => previousVersion + 1);
+  }
+
   async function handleClaim(claimKey: ClaimKey) {
     setErrorText(null);
     setBusyKey(claimKey);
@@ -51,8 +60,11 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
               ? await claimLateRevealOnChain(connection, listingId)
               : await claimStakeAfterClosingOnChain(connection, listingId);
       setTxHashes((previous) => ({ ...previous, [claimKey]: txHash }));
+      if (claimKey !== "stake") rememberBidClaimed();
     } catch (error) {
-      setErrorText(error instanceof Error ? error.message : "Claim failed.");
+      const message = error instanceof Error ? error.message : "Claim failed.";
+      if (claimKey !== "stake" && /bid already (settled|claimed)/.test(message)) rememberBidClaimed();
+      else setErrorText(message);
     } finally {
       setBusyKey(null);
     }
@@ -67,7 +79,13 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
         {outcome === null && " This browser has no record of your bid, so every claim is listed. Only the one matching your bid can succeed."}
         {isRealEstate && " The stake claim works only after the seller confirms closing."}
       </p>
-      {visibleClaimKeys(outcome, isRealEstate).map((claimKey) => (
+      {bidClaimed && (
+        <p className="break-all text-xs font-medium text-emerald-300">
+          {outcome === "won" ? "Winning bid paid" : outcome === null ? "Bid already claimed" : "Refund claimed"}
+          {(txHashes.winning ?? txHashes.losing ?? txHashes.late) ? ". Tx " + (txHashes.winning ?? txHashes.losing ?? txHashes.late) : ""}
+        </p>
+      )}
+      {visibleClaimKeys(outcome, isRealEstate).filter((claimKey) => claimKey === "stake" || !bidClaimed).map((claimKey) => (
         <div key={claimKey} className="space-y-1">
           <button
             type="button"

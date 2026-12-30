@@ -142,7 +142,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
     } else if (ownRevealed) {
       ownLine = "Your bid of " + ownBid + " did not win.";
     } else {
-      ownLine = "You committed a bid on this listing but this browser has no record of revealing it. An unrevealed bid cannot win. Its locked funds can be refunded minus a late-reveal penalty (use the claim button below).";
+      ownLine = "You committed a bid on this listing but this browser has no record of revealing it. An unrevealed bid cannot win. Its locked funds can be refunded minus a late-reveal penalty.";
     }
   }
 
@@ -196,6 +196,9 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
           </p>
           <p className="break-all font-mono text-[10px] text-slate-300">
             Listing id: <span className="select-all">{listing.id}</span>
+          </p>
+          <p className={"inline-block rounded-full border px-3 py-1 text-[11px] font-semibold " + (currentStatus === BigInt(1) && !closePassed ? "border-emerald-400 text-emerald-300" : "border-amber-400 text-amber-300")}>
+            {currentStatus === BigInt(1) && !closePassed ? "OPEN for bids" : currentStatus === BigInt(1) ? "CLOSED to bids, reveals not started" : currentStatus === BigInt(2) ? "CLOSED to bids, reveal stage" : currentStatus === BigInt(3) ? "CLOSED, settled" : "Still checking status"}
           </p>
           {chainStatus?.id === listing.id && (
             <p className="font-mono text-[11px] text-emerald-200/80">{chainStatus.line}</p>

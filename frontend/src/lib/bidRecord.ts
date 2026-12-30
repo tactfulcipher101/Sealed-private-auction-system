@@ -66,3 +66,28 @@ export function loadBidRevealed(accountAddress: string | null | undefined, listi
   if (!accountAddress) return false;
   return readRevealed(accountAddress)[listingId.toLowerCase()] === true;
 }
+
+const CLAIMED_PREFIX = "sealed-claimed-v1:";
+
+function claimedKey(accountAddress: string, listingId: string): string {
+  return CLAIMED_PREFIX + accountAddress.toLowerCase() + ":" + listingId.toLowerCase();
+}
+
+// Flag only: this browser saw the bid claim succeed, or the contract said it already had.
+export function markBidClaimed(accountAddress: string | null | undefined, listingId: string): void {
+  if (!accountAddress) return;
+  try {
+    window.localStorage.setItem(claimedKey(accountAddress, listingId), "1");
+  } catch {
+    // Storage blocked: the claim still happened on chain.
+  }
+}
+
+export function loadBidClaimed(accountAddress: string | null | undefined, listingId: string): boolean {
+  if (!accountAddress) return false;
+  try {
+    return window.localStorage.getItem(claimedKey(accountAddress, listingId)) === "1";
+  } catch {
+    return false;
+  }
+}
