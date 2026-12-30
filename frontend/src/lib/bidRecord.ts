@@ -91,3 +91,28 @@ export function loadBidClaimed(accountAddress: string | null | undefined, listin
     return false;
   }
 }
+
+const COMMITMENT_PREFIX = "sealed-commitment-v1:";
+
+function commitmentKey(accountAddress: string, listingId: string): string {
+  return COMMITMENT_PREFIX + accountAddress.toLowerCase() + ":" + listingId.toLowerCase();
+}
+
+// The commitment hash is already public on chain. The salt is never stored.
+export function saveCommitmentHash(accountAddress: string | null | undefined, listingId: string, commitmentHash: string): void {
+  if (!accountAddress) return;
+  try {
+    window.localStorage.setItem(commitmentKey(accountAddress, listingId), commitmentHash);
+  } catch {
+    // Storage blocked: claim status falls back to the claim button.
+  }
+}
+
+export function loadCommitmentHash(accountAddress: string | null | undefined, listingId: string): string | null {
+  if (!accountAddress) return null;
+  try {
+    return window.localStorage.getItem(commitmentKey(accountAddress, listingId));
+  } catch {
+    return null;
+  }
+}

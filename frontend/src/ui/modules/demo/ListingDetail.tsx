@@ -142,7 +142,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
     } else if (ownRevealed) {
       ownLine = "Your bid of " + ownBid + " did not win.";
     } else {
-      ownLine = "You committed a bid on this listing but this browser has no record of revealing it. An unrevealed bid cannot win. Its locked funds can be refunded minus a late-reveal penalty.";
+      ownLine = "You committed a bid on this listing but this browser has no record of revealing it. An unrevealed bid cannot win.";
     }
   }
 

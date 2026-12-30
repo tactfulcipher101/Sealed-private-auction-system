@@ -14,6 +14,7 @@ import type { Listing } from "@/lib/demoData";
 import { getNetworkConfig, type SupportedCurrency } from "@/lib/network";
 import { ON_CHAIN_LISTING_METADATA } from "@/lib/onChainListings";
 import { passkeyEscrowSecret } from "@/lib/embeddedWallet";
+import { saveCommitmentHash } from "@/lib/bidRecord";
 import { SponsoredFeePaymentMethod } from "@aztec-labs/aztec.js/fee";
 
 export type AuctionArtifact = ContractArtifact & {
@@ -460,6 +461,13 @@ export async function commitBidOnChain(
   if (!(await confirmReceipt(receipt)).hasExecutionSucceeded()) {
     throw new Error(receipt.error ?? "The bid commitment transaction did not execute successfully.");
   }
+  try {
+    const { poseidon2Hash } = await import("@aztec-labs/foundation/crypto/poseidon");
+    const commitmentHash = await poseidon2Hash([new Fr(input.amount), salt, bidderAddress.toField()]);
+    saveCommitmentHash(connection.address, input.listingId, commitmentHash.toString());
+  } catch (hashError) {
+    console.warn("could not save the commitment hash", hashError);
+  }
   return {
     listingId: input.listingId,
     amount: input.amount.toString(),
@@ -860,4 +868,27 @@ export async function readTestBalance(connection: ConnectedAztecWallet, currency
   const simulated = await methods.balance_of_private(owner).simulate({ from: owner });
   const value = (simulated as { result?: unknown }).result ?? simulated;
   return BigInt(String(value));
+}
+
+type CommitmentView = { simulate: (options: { from: AztecAddress }) => Promise<{ result: unknown }> };
+
+export async function readBidClaimedOnChain(connection: ConnectedAztecWallet, listingIdHex: string, commitmentHash: string): Promise<boolean | null> {
+  await assertSealedAuctionFunction("get_commitment");
+  const config = getNetworkConfig();
+  const auctionAddress = configuredAddress(config.contractAddress, "Auction contract");
+  const from = configuredAddress(connection.address, "Connected account");
+  const artifact = await getSealedAuctionArtifact();
+  await registerAuctionWithWallet(connection, artifact, auctionAddress);
+  const auction = Contract.at(auctionAddress, artifact, connection.wallet);
+  const methods = auction.methods as unknown as {
+    get_commitment_count: (listingId: Fr) => CommitmentView;
+    get_commitment: (listingId: Fr, index: number) => CommitmentView;
+  };
+  const listingId = Fr.fromString(listingIdHex);
+  const count = Number((await methods.get_commitment_count(listingId).simulate({ from })).result);
+  for (let index = 0; index < count; index++) {
+    const record = (await methods.get_commitment(listingId, index).simulate({ from })).result as { commitment_hash?: unknown; claimed?: unknown };
+    if (BigInt(String(record.commitment_hash)) === BigInt(commitmentHash)) return record.claimed === true;
+  }
+  return null;
 }

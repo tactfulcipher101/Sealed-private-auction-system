@@ -1,14 +1,15 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
 import {
   claimLateRevealOnChain,
   claimLosingBidOnChain,
   claimStakeAfterClosingOnChain,
   claimWinningBidOnChain,
+  readBidClaimedOnChain,
 } from "@/lib/sealedAuction";
-import { loadBidClaimed, markBidClaimed } from "@/lib/bidRecord";
+import { loadBidClaimed, loadCommitmentHash, markBidClaimed } from "@/lib/bidRecord";
 
 type ClaimOutcome = "won" | "lost" | "unrevealed" | null;
 type ClaimKey = "winning" | "losing" | "late" | "stake";
@@ -40,7 +41,24 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
   const [txHashes, setTxHashes] = useState<Partial<Record<ClaimKey, string>>>({});
 
   const [, setClaimVersion] = useState(0);
-  const bidClaimed = loadBidClaimed(connection.address, listingId);
+  const claimLookupKey = connection.address + ":" + listingId;
+  const [chainClaim, setChainClaim] = useState<{ lookupKey: string; claimed: boolean } | null>(null);
+  const chainClaimed = chainClaim?.lookupKey === claimLookupKey ? chainClaim.claimed : null;
+  const bidClaimed = chainClaimed === true || loadBidClaimed(connection.address, listingId);
+
+  useEffect(() => {
+    const commitmentHash = loadCommitmentHash(connection.address, listingId);
+    if (!commitmentHash) return;
+    let cancelled = false;
+    readBidClaimedOnChain(connection, listingId, commitmentHash)
+      .then((claimed) => {
+        if (!cancelled && claimed !== null) setChainClaim({ lookupKey: connection.address + ":" + listingId, claimed });
+      })
+      .catch((error) => console.warn("claim status read failed", error));
+    return () => {
+      cancelled = true;
+    };
+  }, [connection, listingId]);
 
   function rememberBidClaimed() {
     markBidClaimed(connection.address, listingId);
@@ -79,6 +97,8 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
         {outcome === null && " This browser has no record of your bid, so every claim is listed. Only the one matching your bid can succeed."}
         {isRealEstate && " The stake claim works only after the seller confirms closing."}
       </p>
+      {!bidClaimed && chainClaimed === false && <p className="text-xs font-medium text-amber-300">Bid found on chain: not claimed yet.</p>}
+      {!bidClaimed && outcome === "unrevealed" && <p className="text-[11px] leading-5 text-slate-400">Your locked funds can be refunded minus a late-reveal penalty.</p>}
       {bidClaimed && (
         <p className="break-all text-xs font-medium text-emerald-300">
           {outcome === "won" ? "Winning bid paid" : outcome === null ? "Bid already claimed" : "Refund claimed"}
