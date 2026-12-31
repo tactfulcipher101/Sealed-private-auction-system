@@ -1,5 +1,6 @@
 "use client";
 
+import { explainBidError } from "./bidErrors";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
 import {
@@ -101,7 +102,7 @@ export function ClaimPanel({ connection, listingId, isRealEstate, outcome }: Cla
     } catch (error) {
       const message = error instanceof Error ? error.message : "Claim failed.";
       if (claimKey !== "stake" && /bid already (settled|claimed)/.test(message)) rememberBidClaimed();
-      else setErrorText(message);
+      else setErrorText(claimKey === "stake" ? message : explainBidError(error, "Claim failed."));
     } finally {
       setBusyKey(null);
       setClaimPending(claimLookupKey, false);

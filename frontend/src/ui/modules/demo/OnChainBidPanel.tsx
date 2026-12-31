@@ -1,5 +1,6 @@
 "use client";
 
+import { explainBidError } from "./bidErrors";
 import { useState } from "react";
 import type { Listing } from "@/lib/demoData";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
@@ -98,7 +99,7 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
       markBidRevealed(connection.address, listing.id);
       setRevealTxHash(revealTxHashValue);
     } catch (error) {
-      setErrorText(error instanceof Error ? error.message : "Bid reveal failed.");
+      setErrorText(explainBidError(error, "Bid reveal failed."));
     } finally {
       setIsRevealing(false);
     }
@@ -158,9 +159,9 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
       {errorText && <p className="break-words text-[11px] text-rose-300">{errorText}</p>}
       {(committed ?? pendingReceipt) && (
         <div className="space-y-1 rounded border border-amber-500/30 bg-amber-500/5 p-3">
-          <p className="text-[11px] text-amber-100">Your bid receipt is ready. This page does not store it. Show the backup details and copy them if you want a backup.</p>
+          <p className="text-[11px] text-amber-100">{committed ? "Bid confirmed." : isSending ? "Waiting for the chain to confirm your bid." : "Bid not confirmed."} This page does not store your receipt. Show the backup details and copy them if you want a backup.</p>
           <button type="button" aria-expanded={showBackupDetails} onClick={() => setShowBackupDetails((current) => !current)} className="text-[11px] text-amber-200 underline">{showBackupDetails ? "Hide backup details" : "Show backup details"}</button>
-          {!committed && <p className="text-[11px] text-amber-100/80">Not confirmed yet. If this page times out, check the explorer: the transaction may still have mined.</p>}
+          {!committed && !isSending && <p className="text-[11px] text-amber-100/80">Keep this backup for now and check the explorer: the transaction may still have mined.</p>}
           {showBackupDetails && <pre className="overflow-x-auto text-[10px] leading-4 text-slate-200">{JSON.stringify(committed ?? pendingReceipt, null, 2)}</pre>}
         </div>
       )}
