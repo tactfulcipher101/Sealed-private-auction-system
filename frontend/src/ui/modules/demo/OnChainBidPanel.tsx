@@ -14,9 +14,10 @@ interface OnChainBidPanelProps {
   connection: ConnectedAztecWallet;
   revealWindow: boolean;
   commitClosed?: boolean;
+  revealTimeOver?: boolean;
 }
 
-export function OnChainBidPanel({ listing, connection, revealWindow, commitClosed = false }: OnChainBidPanelProps) {
+export function OnChainBidPanel({ listing, connection, revealWindow, commitClosed = false, revealTimeOver = false }: OnChainBidPanelProps) {
   const [amountText, setAmountText] = useState("");
   const [isSending, setIsSending] = useState(false);
   const [errorText, setErrorText] = useState<string | null>(null);
@@ -109,6 +110,8 @@ export function OnChainBidPanel({ listing, connection, revealWindow, commitClose
     <div className="space-y-3 rounded-lg border border-slate-800 bg-slate-950/60 p-4">
       {commitClosed && !revealWindow ? (
           <p className="text-xs text-slate-300">Close time passed. No new bids are accepted.</p>
+        ) : revealTimeOver ? (
+          <p className="text-xs leading-5 text-slate-300">Reveal time has passed. If you did not reveal your bid, claim your refund after the auction is finalized. The late-reveal penalty applies.</p>
         ) : revealWindow ? (
         <>
           <p className="text-xs font-medium text-slate-200">Reveal your bid from this bidder wallet</p>

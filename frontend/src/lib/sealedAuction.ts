@@ -90,6 +90,7 @@ interface SealedAuctionMethods {
   get_status: (listing_id: Fr) => {
     simulate: (options: { from: AztecAddress }) => Promise<{ result: unknown }>;
   };
+  get_effective_deadlines: SealedAuctionMethods["get_listing"];
   get_listing: (listing_id: Fr) => {
     simulate: (options: { from: AztecAddress }) => Promise<{ result: unknown }>;
   };
@@ -206,6 +207,7 @@ export interface OnChainListingState {
   statusLabel: string;
   verified: boolean;
   closeTimestamp: bigint;
+  revealDeadline: bigint | null;
 }
 
 const LISTING_STATUS_LABELS: Record<string, string> = {
@@ -225,6 +227,17 @@ export async function readListingOnChain(connection: ConnectedAztecWallet, listi
   const methods = auction.methods as unknown as SealedAuctionMethods;
   const statusResult = await methods.get_status(listingId).simulate({ from: connectedAddress });
   const listingResult = await methods.get_listing(listingId).simulate({ from: connectedAddress });
+  let revealDeadline: bigint | null = null;
+  if (statusResult.result === BigInt(2)) {
+    try {
+      await assertSealedAuctionFunction("get_effective_deadlines");
+      const deadlinesResult = await methods.get_effective_deadlines(listingId).simulate({ from: connectedAddress });
+      const effectiveDeadlines = deadlinesResult.result as { reveal_deadline?: unknown } | null | undefined;
+      if (typeof effectiveDeadlines?.reveal_deadline === "bigint") revealDeadline = effectiveDeadlines.reveal_deadline;
+    } catch (error) {
+      console.warn("reveal deadline read failed", error);
+    }
+  }
 
   const status = statusResult.result;
   const listingInfo = listingResult.result as { verified?: unknown; close_timestamp?: unknown } | null | undefined;
@@ -239,6 +252,7 @@ export async function readListingOnChain(connection: ConnectedAztecWallet, listi
     statusLabel: LISTING_STATUS_LABELS[status.toString()] ?? `unknown (${status})`,
     verified: listingInfo.verified,
     closeTimestamp: listingInfo.close_timestamp,
+    revealDeadline,
   };
 }
 

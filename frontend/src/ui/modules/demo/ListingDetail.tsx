@@ -30,6 +30,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [confirmTx, setConfirmTx] = useState<string | null>(null);
+  const [revealClosesAt, setRevealClosesAt] = useState<{ id: string; timestamp: bigint | null } | null>(null);
 
   useEffect(() => {
     if (!listing.onChain || !connection) return;
@@ -46,6 +47,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
             new Promise<never>((_, reject) => setTimeout(() => reject(new Error("wallet read timed out")), 150000)),
           ]);
         if (!cancelled) {
+          setRevealClosesAt({ id: targetListingId, timestamp: state.revealDeadline });
           setChainStatus({
             id: targetListingId,
             line: `Chain status: ${state.status === BigInt(1) && Date.now() / 1000 >= Number(state.closeTimestamp) ? "close time passed, no bids accepted, waiting for close" : state.statusLabel}, closes ${new Date(Number(state.closeTimestamp) * 1000).toLocaleString()} (timestamp ${state.closeTimestamp})`,
@@ -117,6 +119,11 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
     currentStatus === BigInt(1) &&
     chainStatus.closeTimestamp !== null &&
     Date.now() / 1000 >= Number(chainStatus.closeTimestamp);
+  const revealTimeOver =
+    currentStatus === BigInt(2) &&
+    revealClosesAt?.id === listing.id &&
+    revealClosesAt.timestamp !== null &&
+    Date.now() / 1000 > Number(revealClosesAt.timestamp);
 
   useEffect(() => {
     if (!listing.onChain || !connection || currentStatus !== BigInt(3)) return;
@@ -198,7 +205,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
             Listing id: <span className="select-all">{listing.id}</span>
           </p>
           <p className={"inline-block rounded-full border px-3 py-1 text-[11px] font-semibold " + (currentStatus === BigInt(1) && !closePassed ? "border-emerald-400 text-emerald-300" : "border-amber-400 text-amber-300")}>
-            {currentStatus === BigInt(1) && !closePassed ? "OPEN for bids" : currentStatus === BigInt(1) ? "CLOSED to bids, reveals not started" : currentStatus === BigInt(2) ? "CLOSED to bids, reveal stage" : currentStatus === BigInt(3) ? "CLOSED, settled" : "Still checking status"}
+            {currentStatus === BigInt(1) && !closePassed ? "OPEN for bids" : currentStatus === BigInt(1) ? "CLOSED to bids, reveals not started" : currentStatus === BigInt(2) ? (revealTimeOver ? "CLOSED to bids, reveal time over" : "CLOSED to bids, reveal stage") : currentStatus === BigInt(3) ? "CLOSED, settled" : "Still checking status"}
           </p>
           {chainStatus?.id === listing.id && (
             <p className="font-mono text-[11px] text-emerald-200/80">{chainStatus.line}</p>
@@ -220,6 +227,7 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
               connection={connection}
               revealWindow={currentStatus === BigInt(2)}
               commitClosed={closePassed}
+              revealTimeOver={revealTimeOver}
             />
           )}
             <button
