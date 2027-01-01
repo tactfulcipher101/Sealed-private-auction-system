@@ -4,7 +4,7 @@ import { formatCurrency } from "@/lib/demoCrypto";
 import { useEffect, useState } from "react";
 import { Fr } from "@aztec-labs/foundation/curves/bn254";
 import type { ConnectedAztecWallet } from "@/lib/aztecWallet";
-import { closeAuctionOnChain, confirmClosingOnChain, readListingOnChain, readSettlementOnChain } from "@/lib/sealedAuction";
+import { closeAuctionOnChain, confirmClosingOnChain, finalizeSettlementOnChain, readListingOnChain, readSettlementOnChain } from "@/lib/sealedAuction";
 import { loadBidRecord, loadBidRevealed } from "@/lib/bidRecord";
 import { OnChainBidPanel } from "./OnChainBidPanel";
 import { ClaimPanel } from "./ClaimPanel";
@@ -27,6 +27,9 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
   const [closeBusy, setCloseBusy] = useState(false);
   const [closeError, setCloseError] = useState<string | null>(null);
   const [closeTx, setCloseTx] = useState<string | null>(null);
+  const [finalizeBusy, setFinalizeBusy] = useState(false);
+  const [finalizeError, setFinalizeError] = useState<string | null>(null);
+  const [finalizeTx, setFinalizeTx] = useState<string | null>(null);
   const [confirmBusy, setConfirmBusy] = useState(false);
   const [confirmError, setConfirmError] = useState<string | null>(null);
   const [confirmTx, setConfirmTx] = useState<string | null>(null);
@@ -99,6 +102,19 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
       setCloseError(error instanceof Error ? error.message : "Close failed.");
     } finally {
       setCloseBusy(false);
+    }
+  }
+
+  async function handleFinalize() {
+    if (!connection) return;
+    setFinalizeError(null);
+    setFinalizeBusy(true);
+    try {
+      setFinalizeTx(await finalizeSettlementOnChain(connection, listing.id));
+    } catch (error) {
+      setFinalizeError(error instanceof Error ? error.message : "Finalize failed.");
+    } finally {
+      setFinalizeBusy(false);
     }
   }
 
@@ -219,6 +235,17 @@ export function ListingDetail({ listing, isOwnListing, connection, onEnterBiddin
               <p className="text-[11px] leading-5 text-slate-400">Anyone can close once the close time has passed. Reveal opens after the close transaction is mined.</p>
               {closeTx && <p className="break-all font-mono text-[10px] text-emerald-200/80">Close tx {closeTx}</p>}
               {closeError && <p className="break-words text-[11px] text-rose-300">{closeError}</p>}
+            </div>
+          )}
+          {connection && revealTimeOver && (
+            <div className="space-y-1">
+              <button type="button" onClick={() => void handleFinalize()} disabled={finalizeBusy || finalizeTx !== null} className="w-full rounded-lg border border-slate-700 py-2 text-xs text-slate-100 disabled:opacity-50">
+                {finalizeBusy ? "Submitting finalize..." : finalizeTx ? "Finalize submitted" : "Finalize settlement"}
+              </button>
+              {finalizeBusy && <p className="text-[11px] leading-5 text-slate-400">Keep this tab open. This can take a few minutes.</p>}
+              <p className="text-[11px] leading-5 text-slate-400">Anyone can finalize once reveal time is over. This moves no funds. Claims open after it is mined.</p>
+              {finalizeTx && <p className="break-all font-mono text-[10px] text-emerald-200/80">Finalize tx {finalizeTx}</p>}
+              {finalizeError && <p className="break-words text-[11px] text-rose-300">{finalizeError}</p>}
             </div>
           )}
           {connection && !isOwnListing && (currentStatus === BigInt(1) || currentStatus === BigInt(2)) && (
